@@ -21,9 +21,10 @@ use desk_tools::{
         ArknightsOperatorInfo, DownloadOperatorReq, DownloadOperatorResp,
     },
     brain::{
-        check_minicpm_online, discover_ecosystem_tools, run_brain_agent, BrainChatRequest,
-        BrainChatResponse, BrainMemory, BrainSchedule, BrainStatus, BrainStore, BrainToolStep,
-        CreateScheduleRequest, EcosystemTool,
+        check_minicpm_online, default_gguf_path, discover_ecosystem_tools, download_minicpm_gguf,
+        run_brain_agent, BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule,
+        BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest, EcosystemTool,
+        SaveSecretsRequest, SecretsStatus,
     },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
@@ -187,7 +188,11 @@ struct OkResponse {
         get_brain_memories,
         get_brain_schedules,
         post_brain_schedule,
-        post_brain_schedule_toggle
+        post_brain_schedule_toggle,
+        get_brain_secrets_status,
+        post_brain_secrets,
+        post_brain_llm_download,
+        post_brain_llm_launch
     ),
     components(schemas(
         DeskConfig,
@@ -225,6 +230,8 @@ struct OkResponse {
         BrainChatRequest,
         BrainChatResponse,
         CreateScheduleRequest,
+        SaveSecretsRequest,
+        SecretsStatus,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -714,12 +721,12 @@ struct MemoryQuery {
 )]
 async fn get_brain_status(State(state): State<AppState>) -> impl IntoResponse {
     let endpoint = std::env::var("MINICPM_API_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:11434/v1/chat/completions".to_string());
+        .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string());
     let model = std::env::var("MINICPM_MODEL")
-        .unwrap_or_else(|_| "openbmb/minicpm4:0.5b".to_string());
+        .unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
     let minicpm_online = check_minicpm_online(&endpoint).await;
-    let turso_synced =
-        std::env::var("TURSO_DATABASE_URL").is_ok() && std::env::var("TURSO_AUTH_TOKEN").is_ok();
+    let turso_synced = state.brain.get_secret("TURSO_DATABASE_URL").is_some()
+        && state.brain.get_secret("TURSO_AUTH_TOKEN").is_some();
     Json(BrainStatus {
         minicpm_endpoint: endpoint,
         minicpm_model: model,
@@ -728,6 +735,89 @@ async fn get_brain_status(State(state): State<AppState>) -> impl IntoResponse {
         memory_count: state.brain.memory_count(),
         tools: discover_ecosystem_tools(),
     })
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/brain/secrets/status",
+    responses((status = 200, body = SecretsStatus))
+)]
+async fn get_brain_secrets_status(State(state): State<AppState>) -> impl IntoResponse {
+    let gguf = default_gguf_path();
+    Json(SecretsStatus {
+        kuake_cookie_set: state.brain.get_secret("KUAKE_COOKIE").is_some(),
+        turso_configured: state.brain.get_secret("TURSO_DATABASE_URL").is_some()
+            && state.brain.get_secret("TURSO_AUTH_TOKEN").is_some(),
+        gguf_downloaded: gguf.is_file(),
+        gguf_path: gguf.to_string_lossy().to_string(),
+    })
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/secrets",
+    request_body = SaveSecretsRequest,
+    responses((status = 200, body = OkResponse))
+)]
+async fn post_brain_secrets(
+    State(state): State<AppState>,
+    Json(req): Json<SaveSecretsRequest>,
+) -> impl IntoResponse {
+    if let Some(c) = req.kuake_cookie {
+        if let Err(e) = state.brain.set_secret("KUAKE_COOKIE", &c) {
+            return error_response(e).into_response();
+        }
+    }
+    if let Some(u) = req.turso_url {
+        if let Err(e) = state.brain.set_secret("TURSO_DATABASE_URL", &u) {
+            return error_response(e).into_response();
+        }
+    }
+    if let Some(t) = req.turso_token {
+        if let Err(e) = state.brain.set_secret("TURSO_AUTH_TOKEN", &t) {
+            return error_response(e).into_response();
+        }
+    }
+    Json(OkResponse { ok: true }).into_response()
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/llm/download",
+    responses((status = 200, body = OkResponse), (status = 500, body = ApiErrorBody))
+)]
+async fn post_brain_llm_download() -> impl IntoResponse {
+    match download_minicpm_gguf().await {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/llm/launch",
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_brain_llm_launch() -> impl IntoResponse {
+    let candidates = [
+        "target/release/desk-llm",
+        "target/debug/desk-llm",
+        "desk-llm",
+    ];
+    for bin in candidates {
+        let is_path = !bin.contains('/') || FsPath::new(bin).is_file();
+        if !is_path {
+            continue;
+        }
+        if std::process::Command::new(bin).spawn().is_ok() {
+            return Json(OkResponse { ok: true }).into_response();
+        }
+    }
+    error_response(DeskError::SidecarUnavailable {
+        tool: "desk-llm".to_string(),
+        hint: "Run `cargo build -p desk-llm --release --features embedded-llama` to compile native llama.cpp inference".to_string(),
+    })
+    .into_response()
 }
 
 #[utoipa::path(
@@ -830,6 +920,10 @@ fn build_router(state: AppState) -> Router {
             "/api/brain/schedules/{id}/toggle",
             post(post_brain_schedule_toggle),
         )
+        .route("/api/brain/secrets/status", get(get_brain_secrets_status))
+        .route("/api/brain/secrets", post(post_brain_secrets))
+        .route("/api/brain/llm/download", post(post_brain_llm_download))
+        .route("/api/brain/llm/launch", post(post_brain_llm_launch))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))
         .route("/api/clipboard/{id}/pin", post(post_clipboard_pin))

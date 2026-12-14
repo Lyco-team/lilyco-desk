@@ -5,9 +5,14 @@ import {
   BrainMemory,
   BrainSchedule,
   BrainStatus,
+  SecretsStatus,
+  downloadMiniCpmGguf,
   fetchBrainMemories,
   fetchBrainSchedules,
   fetchBrainStatus,
+  fetchSecretsStatus,
+  launchEmbeddedLlama,
+  saveBrainSecrets,
   sendBrainChat,
   toggleBrainSchedule,
 } from "../api/client";
@@ -25,6 +30,12 @@ const QUICK_PROMPTS = [
 
 export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [status, setStatus] = useState<BrainStatus | null>(null);
+  const [secrets, setSecrets] = useState<SecretsStatus | null>(null);
+  const [kuakeCookieInput, setKuakeCookieInput] = useState("");
+  const [tursoUrlInput, setTursoUrlInput] = useState("");
+  const [tursoTokenInput, setTursoTokenInput] = useState("");
+  const [llmBusy, setLlmBusy] = useState<string | null>(null);
+  const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [memories, setMemories] = useState<BrainMemory[]>([]);
   const [schedules, setSchedules] = useState<BrainSchedule[]>([]);
   const [memQuery, setMemQuery] = useState("");
@@ -37,12 +48,14 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
 
   const reloadAll = useCallback(async (q = "") => {
     try {
-      const [st, mems, scheds] = await Promise.all([
+      const [st, sec, mems, scheds] = await Promise.all([
         fetchBrainStatus(),
+        fetchSecretsStatus(),
         fetchBrainMemories(q),
         fetchBrainSchedules(),
       ]);
       setStatus(st);
+      setSecrets(sec);
       setMemories(mems);
       setSchedules(scheds);
       setEndpoint((prev) => prev || st.minicpm_endpoint);
@@ -181,24 +194,127 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           </div>
         )}
 
-        {/* MiniCPM Local Endpoint Config */}
-        <div className="grid gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs">
-            <span className="text-[var(--moji-muted)]">MiniCPM OpenAI 兼容地址 (Ollama / llama.cpp)</span>
+        {/* MiniCPM Embedded llama.cpp + Local Endpoint Config */}
+        <div className="space-y-3 border-t border-[var(--moji-line)] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium">
+              内嵌 llama.cpp 高性能推理（MiniCPM4-0.5B Q4_K_M · ~380MB）
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setLlmBusy("正在从 HF-Mirror 下载 MiniCPM4-0.5B GGUF...");
+                  setVaultToast(null);
+                  try {
+                    await downloadMiniCpmGguf();
+                    await reloadAll(memQuery);
+                    setVaultToast("MiniCPM4-0.5B-Q4_K_M.gguf 下载完成！");
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  } finally {
+                    setLlmBusy(null);
+                  }
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                {secrets?.gguf_downloaded ? "✓ GGUF 模型已就绪" : "↓ 一键下载 MiniCPM4-0.5B"}
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setLlmBusy("正在启动内嵌 llama.cpp 推理服务 (127.0.0.1:4897)...");
+                  setVaultToast(null);
+                  try {
+                    await launchEmbeddedLlama();
+                    window.setTimeout(() => void reloadAll(memQuery), 1500);
+                    setVaultToast("已拉起内嵌 llama.cpp 服务 (http://127.0.0.1:4897)！");
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  } finally {
+                    setLlmBusy(null);
+                  }
+                }}
+                className="rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
+              >
+                ▶ 启动内嵌 llama.cpp
+              </button>
+            </div>
+          </div>
+
+          {llmBusy && (
+            <div className="flex items-center gap-2 text-xs text-[var(--moji-muted)]">
+              <DotMatrixLoader variant="compact" size={16} />
+              <span>{llmBusy}</span>
+            </div>
+          )}
+
+          {vaultToast && <Callout variant="info" title="推理与凭证状态" description={vaultToast} />}
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="space-y-1 text-xs">
+              <span className="text-[var(--moji-muted)]">推理地址 (默认内嵌 llama.cpp :4897)</span>
+              <input
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-xs">
+              <span className="text-[var(--moji-muted)]">模型名称</span>
+              <input
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+              />
+            </label>
+          </div>
+
+          {/* Kuake Cookie & TursoDB Local Vault */}
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await saveBrainSecrets({
+                kuake_cookie: kuakeCookieInput || undefined,
+                turso_url: tursoUrlInput || undefined,
+                turso_token: tursoTokenInput || undefined,
+              });
+              setKuakeCookieInput("");
+              setTursoTokenInput("");
+              await reloadAll(memQuery);
+              setVaultToast("本地凭证已加密存入 SQLite，现在可直接调用 kuake 网盘与 TursoDB 同步！");
+            }}
+            className="grid gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-4"
+          >
             <input
-              value={endpoint}
-              onChange={(e) => setEndpoint(e.target.value)}
-              className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+              type="password"
+              value={kuakeCookieInput}
+              onChange={(e) => setKuakeCookieInput(e.target.value)}
+              placeholder={secrets?.kuake_cookie_set ? "KUAKE_COOKIE (已配置)" : "粘贴 KUAKE_COOKIE"}
+              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
             />
-          </label>
-          <label className="space-y-1 text-xs">
-            <span className="text-[var(--moji-muted)]">端侧小模型名 (如 openbmb/minicpm4:0.5b)</span>
             <input
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+              value={tursoUrlInput}
+              onChange={(e) => setTursoUrlInput(e.target.value)}
+              placeholder={secrets?.turso_configured ? "Turso URL (已配置)" : "libsql://... (可选)"}
+              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
             />
-          </label>
+            <input
+              type="password"
+              value={tursoTokenInput}
+              onChange={(e) => setTursoTokenInput(e.target.value)}
+              placeholder="Turso Auth Token (可选)"
+              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
+            />
+            <button
+              type="submit"
+              className="moji-pill-btn min-h-9 px-3 text-xs font-semibold"
+            >
+              保存本地凭证
+            </button>
+          </form>
         </div>
       </div>
 

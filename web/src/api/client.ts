@@ -377,3 +377,45 @@ export async function fetchBrainSchedules(): Promise<BrainSchedule[]> {
 export async function toggleBrainSchedule(id: number): Promise<void> {
   await fetch(`/api/brain/schedules/${id}/toggle`, { method: "POST" });
 }
+
+export interface SecretsStatus {
+  kuake_cookie_set: boolean;
+  turso_configured: boolean;
+  gguf_downloaded: boolean;
+  gguf_path: string;
+}
+
+export async function fetchSecretsStatus(): Promise<SecretsStatus> {
+  const res = await fetch("/api/brain/secrets/status");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as SecretsStatus;
+}
+
+export async function saveBrainSecrets(payload: {
+  kuake_cookie?: string;
+  turso_url?: string;
+  turso_token?: string;
+}): Promise<void> {
+  const res = await fetch("/api/brain/secrets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+export async function downloadMiniCpmGguf(): Promise<void> {
+  const res = await fetch("/api/brain/llm/download", { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}
+
+export async function launchEmbeddedLlama(): Promise<void> {
+  const res = await fetch("/api/brain/llm/launch", { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}

@@ -5,6 +5,7 @@ members = [
     "crates/desk-tools",
     "crates/desk-server",
     "crates/desk-overlay",
+    "crates/desk-llm",
 ]
 
 [workspace.package]

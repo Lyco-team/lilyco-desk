@@ -79,6 +79,22 @@ pub struct CreateScheduleRequest {
     pub title: String,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSecretsRequest {
+    pub kuake_cookie: Option<String>,
+    pub turso_url: Option<String>,
+    pub turso_token: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SecretsStatus {
+    pub kuake_cookie_set: bool,
+    pub turso_configured: bool,
+    pub gguf_downloaded: bool,
+    pub gguf_path: String,
+}
+
 #[derive(Clone)]
 pub struct BrainStore {
     conn: Arc<Mutex<Connection>>,
@@ -119,6 +135,10 @@ impl BrainStore {
                 title TEXT NOT NULL,
                 done INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE TABLE IF NOT EXISTS brain_secrets (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
             );
             ",
         )
@@ -326,6 +346,93 @@ impl BrainStore {
             })?;
         Ok(changed > 0)
     }
+
+    pub fn set_secret(&self, key: &str, value: &str) -> Result<(), DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            conn.execute("DELETE FROM brain_secrets WHERE key = ?1", params![key])
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("delete secret: {e}"),
+                })?;
+        } else {
+            conn.execute(
+                "INSERT INTO brain_secrets (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, trimmed],
+            )
+            .map_err(|e| DeskError::Storage {
+                reason: format!("save secret: {e}"),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn get_secret(&self, key: &str) -> Option<String> {
+        if let Ok(env_val) = std::env::var(key) {
+            if !env_val.trim().is_empty() {
+                return Some(env_val);
+            }
+        }
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT value FROM brain_secrets WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    }
+}
+
+pub fn default_gguf_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("local_models/MiniCPM4-0.5B-Q4_K_M.gguf")
+}
+
+/// Download OpenBMB MiniCPM4-0.5B Q4_K_M GGUF (~380 MB) from HF-Mirror / HuggingFace
+/// into gitignored `local_models/`.
+pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
+    let dest = default_gguf_path();
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let urls = [
+        "https://hf-mirror.com/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
+        "https://huggingface.co/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
+    ];
+    let client = reqwest::Client::builder()
+        .user_agent("LilycoDesk-MiniCPM/1.0")
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| DeskError::NetworkProbe {
+            host: "hf-mirror.com".to_string(),
+            reason: format!("http client: {e}"),
+        })?;
+    for url in urls {
+        if let Ok(resp) = client.get(url).send().await {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if bytes.len() > 10_000_000 {
+                        if let Some(parent) = dest.parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| DeskError::Storage {
+                                reason: format!("create local_models: {e}"),
+                            })?;
+                        }
+                        std::fs::write(&dest, bytes).map_err(|e| DeskError::Storage {
+                            reason: format!("write gguf: {e}"),
+                        })?;
+                        return Ok(dest);
+                    }
+                }
+            }
+        }
+    }
+    Err(DeskError::NetworkProbe {
+        host: "hf-mirror.com".to_string(),
+        reason: "下载 MiniCPM4-0.5B-Q4_K_M.gguf 失败，可手动放入 local_models/MiniCPM4-0.5B-Q4_K_M.gguf".to_string(),
+    })
 }
 
 fn find_binary(name: &str) -> Option<String> {
@@ -370,10 +477,10 @@ pub fn discover_ecosystem_tools() -> Vec<EcosystemTool> {
 }
 
 /// Optional TursoDB HTTP pipeline sync (zero extra C deps, uses rustls-tls reqwest).
-async fn sync_memory_to_turso(mem: &BrainMemory) {
-    let (Ok(url), Ok(token)) = (
-        std::env::var("TURSO_DATABASE_URL"),
-        std::env::var("TURSO_AUTH_TOKEN"),
+async fn sync_memory_to_turso(store: &BrainStore, mem: &BrainMemory) {
+    let (Some(url), Some(token)) = (
+        store.get_secret("TURSO_DATABASE_URL"),
+        store.get_secret("TURSO_AUTH_TOKEN"),
     ) else {
         return;
     };
@@ -422,7 +529,7 @@ async fn sync_memory_to_turso(mem: &BrainMemory) {
         .await;
 }
 
-async fn run_kuake_list(path: &str) -> BrainToolStep {
+async fn run_kuake_list(store: &BrainStore, path: &str) -> BrainToolStep {
     let Some(bin) = find_binary("kuake") else {
         return BrainToolStep {
             tool: "kuake".to_string(),
@@ -431,7 +538,12 @@ async fn run_kuake_list(path: &str) -> BrainToolStep {
             output_preview: "未找到 kuake CLI（请确认 ~/.local/bin/kuake 存在）".to_string(),
         };
     };
-    match Command::new(bin).args(["list", path]).output().await {
+    let mut cmd = Command::new(bin);
+    cmd.args(["list", path]);
+    if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
+        cmd.env("KUAKE_COOKIE", cookie);
+    }
+    match cmd.output().await {
         Ok(out) => {
             let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -596,12 +708,12 @@ pub async fn run_brain_agent(
         .minicpm_endpoint
         .clone()
         .or_else(|| std::env::var("MINICPM_API_URL").ok())
-        .unwrap_or_else(|| "http://127.0.0.1:11434/v1/chat/completions".to_string());
+        .unwrap_or_else(|| "http://127.0.0.1:4897/v1/chat/completions".to_string());
     let model = req
         .minicpm_model
         .clone()
         .or_else(|| std::env::var("MINICPM_MODEL").ok())
-        .unwrap_or_else(|| "openbmb/minicpm4:0.5b".to_string());
+        .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string());
 
     let mut steps: Vec<BrainToolStep> = Vec::new();
     let mut context_parts: Vec<String> = Vec::new();
@@ -641,7 +753,7 @@ pub async fn run_brain_agent(
         || prompt.contains("网盘")
         || prompt.contains("营业执照");
     if wants_kuake {
-        let list_step = run_kuake_list("/").await;
+        let list_step = run_kuake_list(store, "/").await;
         context_parts.push(format!("kuake list / => {}", list_step.output_preview));
         // If output contains a matching image file line, try downloading & OCR
         let maybe_img = list_step
@@ -663,8 +775,12 @@ pub async fn run_brain_agent(
                 format!("/{}", img_line.split_whitespace().last().unwrap_or(&img_line))
             };
             let tmp_dest = std::env::temp_dir().join("lilyco_kuake_ocr_target.png");
-            let dl_ok = Command::new(kuake_bin)
-                .args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()])
+            let mut dl_cmd = Command::new(kuake_bin);
+            dl_cmd.args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()]);
+            if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
+                dl_cmd.env("KUAKE_COOKIE", cookie);
+            }
+            let dl_ok = dl_cmd
                 .output()
                 .await
                 .map(|o| o.status.success())
@@ -743,7 +859,7 @@ pub async fn run_brain_agent(
         },
         source_tool,
     )?;
-    sync_memory_to_turso(&saved).await;
+    sync_memory_to_turso(store, &saved).await;
 
     // 5. Synthesize via local MiniCPM if online, otherwise crisp deterministic summary
     let (reply, used_minicpm) =

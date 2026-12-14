@@ -23,6 +23,13 @@ import {
   syncOsClipboard,
   toggleClipboardPin,
 } from "./api/client";
+import "@lyco-team/lilyco-ui/openui.css";
+import {
+  BarChartCondensed,
+  Callout,
+  DotMatrixLoader,
+  ThemeProvider,
+} from "@lyco-team/lilyco-ui/openui";
 import { mechVibesAudio } from "./audio/mechvibesAudio";
 import { SpinePetCanvas } from "./components/SpinePetCanvas";
 
@@ -238,6 +245,7 @@ export function App() {
   const pomoSec = String(pomoSecs % 60).padStart(2, "0");
 
   return (
+    <ThemeProvider mode="dark">
     <div className="min-h-screen bg-slate-950 pb-24 text-slate-100 md:pb-8">
       {/* Header */}
       <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur">
@@ -551,7 +559,13 @@ export function App() {
               />
             </div>
 
-            {clipToast && <p className="text-xs text-amber-300">{clipToast}</p>}
+            {clipToast && (
+              <Callout
+                variant="info"
+                title={isEn ? "Clipboard Status" : "剪贴板同步状态"}
+                description={clipToast}
+              />
+            )}
 
             <form
               onSubmit={async (e) => {
@@ -657,10 +671,19 @@ export function App() {
               </div>
             </div>
 
+            {shotBusy && (
+              <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-4 py-3 text-xs text-sky-300">
+                <DotMatrixLoader variant="compact" />
+                <span>{isEn ? "Capturing screen via xcap..." : "正在通过 xcap 抓取屏幕帧..."}</span>
+              </div>
+            )}
+
             {shotError && (
-              <p className="rounded-xl border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200">
-                {shotError}
-              </p>
+              <Callout
+                variant="danger"
+                title={isEn ? "Capture Failed" : "截屏失败"}
+                description={shotError}
+              />
             )}
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -710,8 +733,24 @@ export function App() {
               >
                 {probing ? "..." : isEn ? "Race All Resolved IPs" : "一键竞速测速全部节点"}
               </button>
+              {probing && (
+                <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/80 px-4 py-3 text-xs text-emerald-300">
+                  <DotMatrixLoader variant="compact" />
+                  <span>{isEn ? "Racing DNS + TCP latency across all endpoints..." : "正在对全部 GitHub / Steam 节点进行多 IP 竞速测速..."}</span>
+                </div>
+              )}
               {accelReport && (
                 <>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                    <BarChartCondensed
+                      data={accelReport.results.map((r) => ({
+                        node: r.label.split(" ")[0] ?? r.id,
+                        latencyMs: r.latency_ms ?? 0,
+                      }))}
+                      categoryKey="node"
+                      height={180}
+                    />
+                  </div>
                   <div className="space-y-1.5">
                     {accelReport.results.map((p) => (
                       <div
@@ -809,6 +848,7 @@ export function App() {
         ))}
       </nav>
     </div>
+    </ThemeProvider>
   );
 }
 

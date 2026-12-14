@@ -4,7 +4,10 @@ use axum::{
         Path, Query, State,
     },
     http::{header, StatusCode},
-    response::IntoResponse,
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse,
+    },
     routing::{delete, get, post},
     Json, Router,
 };
@@ -23,7 +26,7 @@ use desk_tools::{
     brain::{
         check_minicpm_online, default_gguf_path, discover_ecosystem_tools, download_minicpm_gguf,
         execute_registered_tool, install_market_tool, market_catalog, open_kuake_login_browser,
-        run_ambient_companion, run_brain_agent, AmbientCheckRequest, AmbientCheckResponse,
+        run_ambient_companion, run_brain_agent, run_brain_agent_stream, AmbientCheckRequest, AmbientCheckResponse,
         AmbientContext, BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule,
         BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest, EcosystemTool,
         InstallMarketToolRequest, MarketToolSpec, RegisterToolRequest, SaveSecretsRequest,
@@ -887,6 +890,26 @@ async fn post_brain_chat(
     }
 }
 
+async fn post_brain_chat_stream(
+    State(state): State<AppState>,
+    Json(req): Json<BrainChatRequest>,
+) -> Sse<impl futures_util::Stream<Item = Result<Event, std::convert::Infallible>>> {
+    let (tx, rx) = tokio::sync::mpsc::channel::<serde_json::Value>(64);
+    let brain = state.brain.clone();
+    tokio::spawn(async move {
+        run_brain_agent_stream(brain, req, tx).await;
+    });
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|v| {
+            (
+                Ok::<Event, std::convert::Infallible>(Event::default().data(v.to_string())),
+                rx,
+            )
+        })
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
 #[utoipa::path(
     get,
     path = "/api/brain/memories",
@@ -1139,6 +1162,7 @@ fn build_router(state: AppState) -> Router {
         )
         .route("/api/brain/status", get(get_brain_status))
         .route("/api/brain/chat", post(post_brain_chat))
+        .route("/api/brain/chat/stream", post(post_brain_chat_stream))
         .route("/api/brain/memories", get(get_brain_memories))
         .route(
             "/api/brain/schedules",

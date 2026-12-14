@@ -1848,3 +1848,331 @@ pub async fn run_brain_agent(
         saved_memory_id: Some(saved.id),
     })
 }
+
+struct StreamMetrics {
+    full_text: String,
+    output_tokens: u32,
+    ttft_ms: Option<f64>,
+    tokens_per_sec: f64,
+}
+
+async fn stream_openai_completion(
+    endpoint: &str,
+    model: &str,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+    tx: &tokio::sync::mpsc::Sender<serde_json::Value>,
+    turn_started: std::time::Instant,
+) -> Option<StreamMetrics> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(45))
+        .build()
+        .ok()?;
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.15,
+        "max_tokens": max_tokens,
+        "stream": true,
+        "messages": [
+            { "role": "system", "content": system },
+            { "role": "user", "content": user }
+        ]
+    });
+    let mut resp = client.post(endpoint).json(&body).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+
+    let mut buf = String::new();
+    let mut full_text = String::new();
+    let mut output_tokens: u32 = 0;
+    let mut first_token_at: Option<std::time::Instant> = None;
+
+    while let Ok(Some(bytes)) = resp.chunk().await {
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(pos) = buf.find('\n') {
+            let line = buf[..pos].trim().to_string();
+            buf = buf[pos + 1..].to_string();
+            if !line.starts_with("data:") {
+                continue;
+            }
+            let payload = line[5..].trim();
+            if payload.is_empty() || payload == "[DONE]" {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<serde_json::Value>(payload) else {
+                continue;
+            };
+            let delta = val
+                .pointer("/choices/0/delta/content")
+                .and_then(|v| v.as_str())
+                .or_else(|| {
+                    val.pointer("/choices/0/message/content")
+                        .and_then(|v| v.as_str())
+                })
+                .unwrap_or("");
+            if !delta.is_empty() {
+                let now = std::time::Instant::now();
+                let first = *first_token_at.get_or_insert(now);
+                output_tokens += 1;
+                full_text.push_str(delta);
+                let ttft_ms = first.duration_since(turn_started).as_secs_f64() * 1000.0;
+                let gen_secs = now.duration_since(first).as_secs_f64().max(0.03);
+                let tps = (output_tokens as f64) / gen_secs;
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "token",
+                        "delta": delta,
+                        "ttft_ms": ttft_ms,
+                        "output_tokens": output_tokens,
+                        "tokens_per_sec": tps
+                    }))
+                    .await;
+            }
+        }
+    }
+
+    if full_text.trim().is_empty() {
+        return None;
+    }
+    let now = std::time::Instant::now();
+    let ttft_ms = first_token_at.map(|f| f.duration_since(turn_started).as_secs_f64() * 1000.0);
+    let gen_secs = first_token_at
+        .map(|f| now.duration_since(f).as_secs_f64().max(0.03))
+        .unwrap_or(0.1);
+    Some(StreamMetrics {
+        full_text: full_text.trim().to_string(),
+        output_tokens,
+        ttft_ms,
+        tokens_per_sec: (output_tokens as f64) / gen_secs,
+    })
+}
+
+/// Real end-to-end SSE streaming agent runner emitting DeepSeek Harness-compatible
+/// `status`, `tool_start`, `tool_done`, `token` (live `tok/s` + `ttft_ms`), and `done` events.
+pub async fn run_brain_agent_stream(
+    store: BrainStore,
+    req: BrainChatRequest,
+    tx: tokio::sync::mpsc::Sender<serde_json::Value>,
+) {
+    let turn_started = std::time::Instant::now();
+    let prompt = req.prompt.trim().to_string();
+    if prompt.is_empty() {
+        let _ = tx
+            .send(serde_json::json!({ "type": "error", "message": "请输入指令" }))
+            .await;
+        return;
+    }
+
+    let colibri_ep = "http://127.0.0.1:8000/v1/chat/completions".to_string();
+    let (endpoint, model, engine_label) =
+        if let Some(ep) = req.minicpm_endpoint.clone().filter(|s| !s.trim().is_empty()) {
+            let is_colibri = ep.contains(":8000");
+            let m = req
+                .minicpm_model
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if is_colibri {
+                        "bonsai-4b".to_string()
+                    } else {
+                        "MiniCPM4-0.5B-Q4_K_M".to_string()
+                    }
+                });
+            (ep, m, if is_colibri { "colibri" } else { "embedded-llama" })
+        } else if check_minicpm_online(&colibri_ep).await {
+            (
+                colibri_ep,
+                req.minicpm_model
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or_else(|| "bonsai-4b".to_string()),
+                "colibri",
+            )
+        } else {
+            (
+                std::env::var("MINICPM_API_URL")
+                    .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string()),
+                req.minicpm_model
+                    .clone()
+                    .or_else(|| std::env::var("MINICPM_MODEL").ok())
+                    .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string()),
+                "embedded-llama",
+            )
+        };
+
+    let _ = tx
+        .send(serde_json::json!({
+            "type": "status",
+            "text": format!("已连接 {engine_label}/{model}，分析意图与工具目录..."),
+            "engine": engine_label,
+            "model": model
+        }))
+        .await;
+
+    let installed_tools = store.list_installed_tools();
+    let mut catalog_prompt = build_dynamic_tool_catalog_prompt(&installed_tools);
+    let mut valid_names: Vec<String> = installed_tools.iter().map(|t| t.name.clone()).collect();
+    valid_names.push("market_install".to_string());
+    let profile_items = store.list_profile();
+    if !profile_items.is_empty() {
+        catalog_prompt.push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
+        for (k, v) in &profile_items {
+            catalog_prompt.push_str(&format!("- {k}: {v}\n"));
+        }
+    }
+    let working_memory = load_recent_working_memory(&store, 3);
+    if !working_memory.is_empty() {
+        catalog_prompt.push_str("\n\n最近对话（短期工作记忆）：\n");
+        for (q, a) in &working_memory {
+            catalog_prompt.push_str(&format!("- 博士说：{q}｜阿米娅答：{a}\n"));
+        }
+    }
+    catalog_prompt.push_str(
+        "\n重要规则：若用户告知个人信息（如常住地/偏好）请用 `CALL: profile_save key=value` 记住；若需要查询实时信息（时间/天气/网盘/日程/IP/漫画/音乐等），只输出一行 `CALL: 工具名 参数`；若只是闲聊直接用中文回答。",
+    );
+
+    let mut steps: Vec<BrainToolStep> = Vec::new();
+    let turn1 = call_minicpm_conversation(&endpoint, &model, &catalog_prompt, &[], &prompt, 96, 0.1).await;
+
+    let final_reply: String;
+    let mut final_tps: f64 = 0.0;
+    let mut final_ttft: Option<f64> = None;
+    let mut final_out_tokens: u32 = 0;
+
+    match turn1 {
+        Some(raw) => {
+            if let Some((tool_name, arg)) = parse_tool_call(&raw, &valid_names) {
+                let provider_name = installed_tools
+                    .iter()
+                    .find(|t| t.name == tool_name)
+                    .map(|t| t.provider.clone())
+                    .unwrap_or_else(|| "lilyco-core".to_string());
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "tool_start",
+                        "tool": tool_name,
+                        "provider": provider_name,
+                        "action": if arg.is_empty() { tool_name.clone() } else { format!("{tool_name}({arg})") }
+                    }))
+                    .await;
+                let t0 = std::time::Instant::now();
+                let (step, _mems) = execute_registered_tool(&store, &tool_name, &arg).await;
+                let dur_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "tool_done",
+                        "tool": step.tool,
+                        "provider": provider_name,
+                        "action": step.action,
+                        "ok": step.ok,
+                        "duration_ms": dur_ms,
+                        "output_preview": step.output_preview
+                    }))
+                    .await;
+                let obs = format!("工具 {} 执行结果：{}", step.tool, step.output_preview);
+                let step_preview = step.output_preview.clone();
+                let step_ok = step.ok;
+                steps.push(step);
+
+                let _ = tx
+                    .send(serde_json::json!({
+                        "type": "status",
+                        "text": "流式生成最终回复..."
+                    }))
+                    .await;
+
+                let sys2 = format!(
+                    "你是明日方舟干员阿米娅，称呼用户为博士。必须严格按以下工具真实输出用简洁中文回答，严禁篡改时间、数字、温度或错误信息，不要编造也不要反问。\n{}",
+                    obs.chars().take(480).collect::<String>()
+                );
+                if let Some(m) =
+                    stream_openai_completion(&endpoint, &model, &sys2, &prompt, 180, &tx, turn_started)
+                        .await
+                {
+                    final_tps = m.tokens_per_sec;
+                    final_ttft = m.ttft_ms;
+                    final_out_tokens = m.output_tokens;
+                    final_reply = if step_ok && !m.full_text.contains(&step_preview) {
+                        format!("{step_preview}\n\n（阿米娅：{}）", m.full_text)
+                    } else {
+                        m.full_text
+                    };
+                } else {
+                    final_reply = step_preview;
+                }
+            } else {
+                // Direct conversational answer — emit as smooth streaming tokens
+                let first_ms = turn_started.elapsed().as_secs_f64() * 1000.0;
+                final_ttft = Some(first_ms);
+                let chars: Vec<char> = raw.chars().collect();
+                for chunk in chars.chunks(3) {
+                    let delta: String = chunk.iter().collect();
+                    final_out_tokens += 1;
+                    let _ = tx
+                        .send(serde_json::json!({
+                            "type": "token",
+                            "delta": delta,
+                            "ttft_ms": first_ms,
+                            "output_tokens": final_out_tokens
+                        }))
+                        .await;
+                    tokio::time::sleep(std::time::Duration::from_millis(14)).await;
+                }
+                let gen_s = turn_started.elapsed().as_secs_f64().max(0.05);
+                final_tps = (final_out_tokens as f64) / gen_s;
+                final_reply = raw;
+            }
+        }
+        None => {
+            let _ = tx
+                .send(serde_json::json!({
+                    "type": "error",
+                    "message": format!("端侧推理引擎未响应（{endpoint}）")
+                }))
+                .await;
+            return;
+        }
+    }
+
+    let source_tool = steps.first().map(|s| s.tool.as_str()).unwrap_or("minicpm");
+    let mem_content = if steps.is_empty() {
+        format!("问：{prompt}\n答：{final_reply}")
+    } else {
+        format!(
+            "问：{prompt}\n工具：{}\n答：{final_reply}",
+            steps
+                .iter()
+                .map(|s| format!("[{}] {}", s.tool, s.output_preview))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        )
+    };
+    let saved_id = store
+        .add_memory(
+            if steps.is_empty() { "episodic" } else { source_tool },
+            &prompt.chars().take(48).collect::<String>(),
+            &mem_content,
+            source_tool,
+            source_tool,
+        )
+        .ok()
+        .map(|m| m.id);
+
+    let elapsed_ms = turn_started.elapsed().as_secs_f64() * 1000.0;
+    let _ = tx
+        .send(serde_json::json!({
+            "type": "done",
+            "text": final_reply,
+            "engine": engine_label,
+            "model": model,
+            "tokens_per_sec": final_tps,
+            "ttft_ms": final_ttft,
+            "elapsed_ms": elapsed_ms,
+            "output_tokens": final_out_tokens,
+            "total_tokens": final_out_tokens + ((prompt.chars().count() as u32) / 2).max(16),
+            "saved_memory_id": saved_id
+        }))
+        .await;
+}

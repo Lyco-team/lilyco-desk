@@ -1,0 +1,12 @@
+[package]
+name = "desk-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+desk-core = { path = "../desk-core" }
+rusqlite.workspace = true
+serde.workspace = true
+tokio.workspace = true
+utoipa.workspace = true

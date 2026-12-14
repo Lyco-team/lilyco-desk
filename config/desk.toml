@@ -1,0 +1,55 @@
+[app]
+default_locale = "zh-CN"
+server_port = 4895
+max_clipboard_items = 60
+
+[pet]
+default_name = "Lumi"
+xp_per_keystroke = 4
+coins_per_keystroke = 1
+xp_base_level = 100
+
+[accel]
+timeout_ms = 2500
+targets = [
+  { id = "github-web", label = "GitHub Web", host = "github.com", port = 443 },
+  { id = "github-api", label = "GitHub API", host = "api.github.com", port = 443 },
+  { id = "github-raw", label = "GitHub Raw", host = "raw.githubusercontent.com", port = 443 },
+  { id = "steam-store", label = "Steam Store", host = "store.steampowered.com", port = 443 },
+]
+
+[i18n.zh-CN]
+app_title = "Lilyco Desk"
+app_subtitle = "跨平台桌面效率桌宠 · MechVibes++ 双段音效 · Keyviz · 剪贴板 · chsrc 换源 · GitHub 加速"
+tab_pet = "桌宠 & 音效"
+tab_clipboard = "剪贴板"
+tab_tools = "极客工具箱"
+btn_test_key = "敲击测试 (Key-Down/Up)"
+btn_probe = "一键测速直连节点"
+btn_chsrc = "执行 chsrc 换源"
+btn_save_clip = "保存到剪贴板历史"
+placeholder_clip = "输入或粘贴常用代码/片段..."
+label_soundpack = "机械轴音效包 (MechVibes++)"
+label_level = "桌宠等级"
+label_coins = "摸鱼金币"
+label_keystrokes = "今日敲键"
+label_openapi = "OpenAPI 3.1 契约"
+hint_cross_platform = "支持 Windows · Linux · Android 三端同源"
+
+[i18n.en-US]
+app_title = "Lilyco Desk"
+app_subtitle = "Cross-Platform Desktop Companion · MechVibes++ SFX · Keyviz · Clipboard · chsrc · Direct-IP"
+tab_pet = "Pet & SFX"
+tab_clipboard = "Clipboard"
+tab_tools = "Geek Tools"
+btn_test_key = "Test Keystroke (Down/Up)"
+btn_probe = "Probe Direct-IP Nodes"
+btn_chsrc = "Run chsrc Mirror Switch"
+btn_save_clip = "Save to Clipboard History"
+placeholder_clip = "Type or paste a snippet to sync..."
+label_soundpack = "Switch Soundpack (MechVibes++)"
+label_level = "Pet Level"
+label_coins = "Idle Coins"
+label_keystrokes = "Keystrokes"
+label_openapi = "OpenAPI 3.1 Spec"
+hint_cross_platform = "Unified across Windows · Linux · Android"

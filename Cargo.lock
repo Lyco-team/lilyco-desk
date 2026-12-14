@@ -864,6 +864,8 @@ dependencies = [
  "base64 0.22.1",
  "desk-core",
  "image",
+ "libc",
+ "libloading",
  "reqwest",
  "rusqlite",
  "serde",

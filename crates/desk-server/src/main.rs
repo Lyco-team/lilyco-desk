@@ -1,11 +1,11 @@
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        State,
+        Path, Query, State,
     },
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use desk_core::{
@@ -15,15 +15,16 @@ use desk_core::{
     soundpack::{builtin_switch_profiles, KeyPhase, SwitchProfile},
 };
 use desk_tools::{
-    accel::{probe_target, ProbeResult},
+    accel::{probe_all_with_hosts, AccelReport, ProbeResult},
     chsrc::{run_chsrc, ChsrcOutput},
-    clipboard::{ClipEntry, ClipboardStore},
+    clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
+    screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::{
     net::SocketAddr,
-    path::Path,
+    path::Path as FsPath,
     sync::{Arc, Mutex},
 };
 use tokio::sync::broadcast;
@@ -50,11 +51,13 @@ fn error_response(err: DeskError) -> impl IntoResponse {
         DeskError::SidecarUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
     };
-    let body = ApiErrorBody {
-        code: err.code().to_string(),
-        message: err.to_string(),
-    };
-    (status, Json(body))
+    (
+        status,
+        Json(ApiErrorBody {
+            code: err.code().to_string(),
+            message: err.to_string(),
+        }),
+    )
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -73,6 +76,11 @@ struct KeystrokeResponse {
     phase: KeyPhase,
 }
 
+#[derive(Debug, Deserialize)]
+struct ClipQuery {
+    q: Option<String>,
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 struct PushClipboardRequest {
@@ -82,9 +90,15 @@ struct PushClipboardRequest {
 
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
+struct CaptureRequest {
+    monitor_index: usize,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 struct ChsrcRequest {
+    action: String,
     target: String,
-    dry_run: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -92,6 +106,11 @@ struct ConfigResponse {
     config: DeskConfig,
     switches: Vec<SwitchProfile>,
     platform_os: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+struct OkResponse {
+    ok: bool,
 }
 
 #[derive(OpenApi)]
@@ -102,6 +121,12 @@ struct ConfigResponse {
         post_keystroke,
         get_clipboard,
         post_clipboard,
+        post_clipboard_sync_os,
+        post_clipboard_pin,
+        post_clipboard_copy,
+        delete_clipboard,
+        get_screenshot_monitors,
+        post_screenshot_capture,
         get_accel_probe,
         post_chsrc
     ),
@@ -120,16 +145,21 @@ struct ConfigResponse {
         KeystrokeResponse,
         ClipEntry,
         PushClipboardRequest,
+        MonitorSummary,
+        ScreenshotResult,
+        CaptureRequest,
         ProbeResult,
+        AccelReport,
         ChsrcRequest,
         ChsrcOutput,
         ConfigResponse,
+        OkResponse,
         ApiErrorBody
     )),
     info(
         title = "Lilyco Desk OpenAPI 3.1",
-        version = "0.1.0",
-        description = "Cross-platform (Windows/Linux/Android) headless Rust backend for Lilyco Desk"
+        version = "0.2.0",
+        description = "Full 1:1 cross-platform Rust backend (MechVibes++, Keyviz, SnowShot xcap, arboard Clipboard, chsrc Sidecar, Watt Direct-IP)"
     )
 )]
 struct ApiDoc;
@@ -152,7 +182,7 @@ async fn get_pet(State(state): State<AppState>) -> impl IntoResponse {
     match state.pet.lock() {
         Ok(guard) => Json(guard.clone()).into_response(),
         Err(_) => error_response(DeskError::Storage {
-            reason: "pet state lock poisoned".to_string(),
+            reason: "pet lock poisoned".to_string(),
         })
         .into_response(),
     }
@@ -169,10 +199,10 @@ async fn post_keystroke(
     Json(req): Json<KeystrokeRequest>,
 ) -> impl IntoResponse {
     let label = req.key_label.trim();
-    if label.is_empty() || label.len() > 24 {
+    if label.is_empty() || label.len() > 32 {
         return error_response(DeskError::InvalidInput {
             field: "key_label".to_string(),
-            reason: "key_label must be 1..=24 chars".to_string(),
+            reason: "key_label must be 1..=32 chars".to_string(),
         })
         .into_response();
     }
@@ -215,8 +245,11 @@ async fn post_keystroke(
 }
 
 #[utoipa::path(get, path = "/api/clipboard", responses((status = 200, body = [ClipEntry])))]
-async fn get_clipboard(State(state): State<AppState>) -> impl IntoResponse {
-    match state.clipboard.list() {
+async fn get_clipboard(
+    State(state): State<AppState>,
+    Query(q): Query<ClipQuery>,
+) -> impl IntoResponse {
+    match state.clipboard.list(q.q.as_deref()) {
         Ok(items) => Json(items).into_response(),
         Err(e) => error_response(e).into_response(),
     }
@@ -238,14 +271,112 @@ async fn post_clipboard(
     }
 }
 
-#[utoipa::path(get, path = "/api/tools/accel/probe", responses((status = 200, body = [ProbeResult])))]
-async fn get_accel_probe(State(state): State<AppState>) -> impl IntoResponse {
-    let timeout = state.config.accel.timeout_ms;
-    let mut results = Vec::with_capacity(state.config.accel.targets.len());
-    for target in &state.config.accel.targets {
-        results.push(probe_target(target, timeout).await);
+#[utoipa::path(
+    post,
+    path = "/api/clipboard/sync-os",
+    responses((status = 201, body = ClipEntry), (status = 503, body = ApiErrorBody))
+)]
+async fn post_clipboard_sync_os(State(state): State<AppState>) -> impl IntoResponse {
+    let text = match read_os_clipboard() {
+        Ok(t) => t,
+        Err(e) => return error_response(e).into_response(),
+    };
+    match state.clipboard.push(&text, std::env::consts::OS) {
+        Ok(item) => (StatusCode::CREATED, Json(item)).into_response(),
+        Err(e) => error_response(e).into_response(),
     }
-    Json(results)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/clipboard/{id}/pin",
+    responses((status = 200, body = OkResponse))
+)]
+async fn post_clipboard_pin(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.clipboard.toggle_pin(id) {
+        Ok(ok) => Json(OkResponse { ok }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/clipboard/{id}/copy",
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_clipboard_copy(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    let items = match state.clipboard.list(None) {
+        Ok(list) => list,
+        Err(e) => return error_response(e).into_response(),
+    };
+    let Some(found) = items.into_iter().find(|c| c.id == id) else {
+        return error_response(DeskError::InvalidInput {
+            field: "id".to_string(),
+            reason: "clip entry not found".to_string(),
+        })
+        .into_response();
+    };
+    match write_os_clipboard(&found.content) {
+        Ok(()) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/clipboard/{id}",
+    responses((status = 200, body = OkResponse))
+)]
+async fn delete_clipboard(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.clipboard.delete(id) {
+        Ok(ok) => Json(OkResponse { ok }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/tools/screenshot/monitors",
+    responses((status = 200, body = [MonitorSummary]), (status = 503, body = ApiErrorBody))
+)]
+async fn get_screenshot_monitors() -> impl IntoResponse {
+    match list_monitors() {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tools/screenshot/capture",
+    request_body = CaptureRequest,
+    responses((status = 200, body = ScreenshotResult), (status = 503, body = ApiErrorBody))
+)]
+async fn post_screenshot_capture(Json(req): Json<CaptureRequest>) -> impl IntoResponse {
+    let idx = req.monitor_index;
+    match tokio::task::spawn_blocking(move || capture_monitor(idx)).await {
+        Ok(Ok(shot)) => Json(shot).into_response(),
+        Ok(Err(e)) => error_response(e).into_response(),
+        Err(e) => error_response(DeskError::Storage {
+            reason: format!("capture task join failed: {e}"),
+        })
+        .into_response(),
+    }
+}
+
+#[utoipa::path(get, path = "/api/tools/accel/probe", responses((status = 200, body = AccelReport)))]
+async fn get_accel_probe(State(state): State<AppState>) -> impl IntoResponse {
+    let report = probe_all_with_hosts(&state.config.accel.targets, state.config.accel.timeout_ms).await;
+    Json(report)
 }
 
 #[utoipa::path(
@@ -255,7 +386,7 @@ async fn get_accel_probe(State(state): State<AppState>) -> impl IntoResponse {
     responses((status = 200, body = ChsrcOutput), (status = 503, body = ApiErrorBody))
 )]
 async fn post_chsrc(Json(req): Json<ChsrcRequest>) -> impl IntoResponse {
-    match run_chsrc(&req.target, req.dry_run).await {
+    match run_chsrc(&req.action, &req.target).await {
         Ok(out) => Json(out).into_response(),
         Err(e) => error_response(e).into_response(),
     }
@@ -295,6 +426,12 @@ fn build_router(state: AppState) -> Router {
         .route("/api/pet", get(get_pet))
         .route("/api/pet/keystroke", post(post_keystroke))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
+        .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))
+        .route("/api/clipboard/{id}/pin", post(post_clipboard_pin))
+        .route("/api/clipboard/{id}/copy", post(post_clipboard_copy))
+        .route("/api/clipboard/{id}", delete(delete_clipboard))
+        .route("/api/tools/screenshot/monitors", get(get_screenshot_monitors))
+        .route("/api/tools/screenshot/capture", post(post_screenshot_capture))
         .route("/api/tools/accel/probe", get(get_accel_probe))
         .route("/api/tools/chsrc/run", post(post_chsrc))
         .route("/api/ws/events", get(ws_events))
@@ -308,7 +445,7 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let cfg_path = Path::new("config/desk.toml");
+    let cfg_path = FsPath::new("config/desk.toml");
     let config = if cfg_path.is_file() {
         DeskConfig::load_from_path(cfg_path)?
     } else {

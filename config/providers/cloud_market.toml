@@ -7,9 +7,8 @@ default_enabled = false
 [[tools]]
 name = "weather"
 kind = "http"
-description = "查询全球任意城市实时天气（参数为城市名，如 Beijing / Shanghai）"
-endpoint = "https://wttr.in/{arg}?format=3&lang=zh"
-default_arg = "Beijing"
+description = "查询全球任意城市实时天气（摄氏度 °C；参数为城市拼音或英文，如 Hefei / Shanghai；留空则按出口 IP 自动定位）"
+endpoint = "https://wttr.in/{arg}?format=3&lang=zh&m"
 
 [[tools]]
 name = "ip_geo"

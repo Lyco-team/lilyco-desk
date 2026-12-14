@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Brain,
   Calendar,
@@ -41,6 +41,7 @@ import {
   Callout,
   DotMatrixLoader,
   HarnessSseTurn,
+  type HarnessHumanUsage,
   type HarnessToolCallItem,
   type HarnessTurnUsage,
   useHarnessSseStream,
@@ -83,6 +84,9 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [providers, setProviders] = useState<ProviderManifestSummary[]>([]);
   const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
   const [activePrompt, setActivePrompt] = useState("");
+  const [activeHumanUsage, setActiveHumanUsage] = useState<HarnessHumanUsage | undefined>(undefined);
+  const firstKeyAtRef = useRef<number | null>(null);
+  const lastAiDoneAtRef = useRef<number | null>(null);
   const [newToolName, setNewToolName] = useState("");
   const [newToolKind, setNewToolKind] = useState<"http" | "cli">("http");
   const [newToolDesc, setNewToolDesc] = useState("");
@@ -124,9 +128,27 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
     void reloadAll();
   }, [reloadAll]);
 
-  const handleAsk = async (text: string) => {
+  const handleAsk = async (text: string, isQuickPrompt = false) => {
     const clean = text.trim();
     if (!clean) return;
+    const now = performance.now();
+    const composeMs = isQuickPrompt
+      ? 250
+      : Math.max(200, now - (firstKeyAtRef.current ?? now - 1000));
+    const replyLatencyMs =
+      lastAiDoneAtRef.current !== null ? Math.max(0, now - lastAiDoneAtRef.current) : undefined;
+    const chars = clean.length;
+    const estTokens = Math.max(1, Math.round(chars / 1.5));
+    const humanMetrics: HarnessHumanUsage = {
+      chars,
+      tokens: estTokens,
+      composeMs,
+      tokensPerSec: estTokens / (composeMs / 1000),
+      charsPerMin: Math.round((chars / (composeMs / 1000)) * 60),
+      replyLatencyMs,
+    };
+    firstKeyAtRef.current = null;
+
     if (sse.content || sse.tools.length > 0) {
       setTurnHistory((prev) => [
         {
@@ -134,19 +156,21 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           prompt: activePrompt || "上一轮对话",
           content: sse.content,
           tools: sse.tools,
-          usage: sse.usage ?? undefined,
+          usage: sse.usage ? { ...sse.usage, human: activeHumanUsage } : activeHumanUsage ? { human: activeHumanUsage } : undefined,
           memoryId: sse.memoryId,
         },
         ...prev.slice(0, 7),
       ]);
     }
     setActivePrompt(clean);
+    setActiveHumanUsage(humanMetrics);
     setPrompt("");
     await sse.startStream("/api/brain/chat/stream", {
       prompt: clean,
       minicpm_endpoint: endpoint || undefined,
       minicpm_model: model || undefined,
     });
+    lastAiDoneAtRef.current = performance.now();
     await reloadAll(memQuery);
   };
 
@@ -199,7 +223,15 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           <Brain className="h-4 w-4 shrink-0 text-[var(--moji-muted)]" />
           <input
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.length > 0 && firstKeyAtRef.current === null) {
+                firstKeyAtRef.current = performance.now();
+              } else if (v.length === 0) {
+                firstKeyAtRef.current = null;
+              }
+              setPrompt(v);
+            }}
             placeholder="例如：帮我看看夸克网盘的内容，找一下我的营业执照并 OCR 提取信息..."
             className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--moji-text)] outline-none placeholder:text-[var(--moji-muted)]"
           />
@@ -230,7 +262,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               key={q}
               type="button"
               disabled={busy}
-              onClick={() => void handleAsk(q)}
+              onClick={() => void handleAsk(q, true)}
               className="moji-pill-btn px-3 py-1.5 text-xs"
             >
               {q}
@@ -251,7 +283,11 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             content={sse.content}
             streaming={sse.streaming}
             tools={sse.tools}
-            usage={sse.usage ?? undefined}
+            usage={
+              sse.usage || activeHumanUsage
+                ? { ...(sse.usage ?? {}), human: activeHumanUsage }
+                : undefined
+            }
             memoryId={sse.memoryId}
           />
         )}

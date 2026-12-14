@@ -3,4 +3,5 @@ node_modules/
 dist/
 target/
 *.db
+*.db-*
 .DS_Store

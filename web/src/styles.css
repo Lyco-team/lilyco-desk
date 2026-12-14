@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@keyframes keycap-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.88);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1.04);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.96);
+  }
+}
+
+.animate-keycap {
+  animation: keycap-pop 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

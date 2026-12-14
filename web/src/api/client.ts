@@ -7,6 +7,8 @@ export interface SwitchProfile {
   name: string;
   down_freq_hz: number;
   up_freq_hz: number;
+  pack_url: string | null;
+  kind: "keyboard" | "mouse";
 }
 
 export interface PetProgress {
@@ -46,16 +48,36 @@ export interface ClipEntry {
   source_os: string;
 }
 
+export interface MonitorSummary {
+  id: number;
+  name: string;
+  width: number;
+  height: number;
+}
+
+export interface ScreenshotResult {
+  monitor_name: string;
+  width: number;
+  height: number;
+  data_url: string;
+}
+
 export interface ProbeResult {
   id: string;
   label: string;
+  host: string;
   resolved_ip: string | null;
   latency_ms: number | null;
 }
 
+export interface AccelReport {
+  results: ProbeResult[];
+  hosts_block: string;
+}
+
 export interface ChsrcOutput {
+  action: string;
   target: string;
-  dry_run: boolean;
   exit_code: number;
   stdout: string;
 }
@@ -86,8 +108,9 @@ export async function sendKeystroke(
   return (await res.json()) as KeystrokeResponse;
 }
 
-export async function fetchClipboard(): Promise<ClipEntry[]> {
-  const res = await fetch("/api/clipboard");
+export async function fetchClipboard(query = ""): Promise<ClipEntry[]> {
+  const qs = query.trim() ? `?q=${encodeURIComponent(query.trim())}` : "";
+  const res = await fetch(`/api/clipboard${qs}`);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as ClipEntry[];
 }
@@ -102,17 +125,57 @@ export async function pushClipboard(content: string, sourceOs: string): Promise<
   return (await res.json()) as ClipEntry;
 }
 
-export async function runAccelProbe(): Promise<ProbeResult[]> {
-  const res = await fetch("/api/tools/accel/probe");
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as ProbeResult[];
+export async function syncOsClipboard(): Promise<ClipEntry> {
+  const res = await fetch("/api/clipboard/sync-os", { method: "POST" });
+  const data = (await res.json()) as ClipEntry & { message?: string };
+  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+  return data;
 }
 
-export async function runChsrcMirror(target: string, dryRun: boolean): Promise<ChsrcOutput> {
+export async function toggleClipboardPin(id: number): Promise<void> {
+  await fetch(`/api/clipboard/${id}/pin`, { method: "POST" });
+}
+
+export async function copyClipboardToOs(id: number): Promise<void> {
+  const res = await fetch(`/api/clipboard/${id}/copy`, { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}
+
+export async function deleteClipboardItem(id: number): Promise<void> {
+  await fetch(`/api/clipboard/${id}`, { method: "DELETE" });
+}
+
+export async function fetchMonitors(): Promise<MonitorSummary[]> {
+  const res = await fetch("/api/tools/screenshot/monitors");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as MonitorSummary[];
+}
+
+export async function captureScreenshot(monitorIndex: number): Promise<ScreenshotResult> {
+  const res = await fetch("/api/tools/screenshot/capture", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ monitor_index: monitorIndex }),
+  });
+  const data = (await res.json()) as ScreenshotResult & { message?: string };
+  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export async function runAccelProbe(): Promise<AccelReport> {
+  const res = await fetch("/api/tools/accel/probe");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AccelReport;
+}
+
+export async function runChsrcMirror(action: string, target: string): Promise<ChsrcOutput> {
   const res = await fetch("/api/tools/chsrc/run", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ target, dry_run: dryRun }),
+    body: JSON.stringify({ action, target }),
   });
   const data = (await res.json()) as ChsrcOutput & { message?: string };
   if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);

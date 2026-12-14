@@ -7,7 +7,7 @@ pub mod soundpack;
 mod tests {
     use crate::config::DeskConfig;
     use crate::pet::{PetMood, PetState};
-    use crate::soundpack::builtin_switch_profiles;
+    use crate::soundpack::{builtin_switch_profiles, KeyPhase, MechVibesConfig, SoundDefine};
 
     #[test]
     fn embedded_toml_loads_bilingual_i18n_and_pet_levels_up() {
@@ -26,6 +26,29 @@ mod tests {
         assert!(leveled);
         assert!(pet.progress.level >= 2);
         assert!(matches!(pet.mood, PetMood::Typing | PetMood::Excited));
-        assert_eq!(builtin_switch_profiles().len(), 3);
+        assert_eq!(builtin_switch_profiles().len(), 4);
+    }
+
+    #[test]
+    fn mechvibes_plus_plus_config_resolves_down_and_up() {
+        let raw = r#"{
+            "id": "logi-g502",
+            "name": "Logitech G502",
+            "key_define_type": "multi",
+            "sound": "sound.ogg",
+            "defines": {
+                "1": "left-down.m4a",
+                "01": "left-up.m4a"
+            }
+        }"#;
+        let parsed: MechVibesConfig = serde_json::from_str(raw).expect("parse mechvibes++ json");
+        assert!(matches!(
+            parsed.resolve("1", KeyPhase::Down),
+            Some(SoundDefine::File(f)) if f == "left-down.m4a"
+        ));
+        assert!(matches!(
+            parsed.resolve("1", KeyPhase::Up),
+            Some(SoundDefine::File(f)) if f == "left-up.m4a"
+        ));
     }
 }

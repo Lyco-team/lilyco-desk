@@ -1,67 +1,62 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+  AccelReport,
   ClipEntry,
   ConfigResponse,
   KeyPhase,
   LocaleKey,
+  MonitorSummary,
   PetState,
-  ProbeResult,
+  ScreenshotResult,
   SwitchProfile,
+  captureScreenshot,
+  copyClipboardToOs,
+  deleteClipboardItem,
   fetchClipboard,
   fetchConfig,
+  fetchMonitors,
   fetchPet,
   pushClipboard,
   runAccelProbe,
   runChsrcMirror,
   sendKeystroke,
+  syncOsClipboard,
+  toggleClipboardPin,
 } from "./api/client";
 import { mechVibesAudio } from "./audio/mechvibesAudio";
+import { SpinePetCanvas } from "./components/SpinePetCanvas";
 
-type TabId = "pet" | "clipboard" | "tools";
+type TabId = "pet" | "clipboard" | "screenshot" | "tools";
+type KeyvizStyle = "mechanical" | "elevated" | "flat" | "neon";
 
 interface FloatingKeycap {
   id: number;
   label: string;
-  phase: KeyPhase;
+  count: number;
 }
 
-const FALLBACK_I18N: Record<LocaleKey, Record<string, string>> = {
-  "zh-CN": {
-    app_title: "Lilyco Desk",
-    app_subtitle: "跨平台桌面效率桌宠 · MechVibes++ · Keyviz · 剪贴板 · chsrc · GitHub 加速",
-    tab_pet: "桌宠 & 音效",
-    tab_clipboard: "剪贴板",
-    tab_tools: "极客工具箱",
-    btn_test_key: "敲击测试 (Key-Down/Up)",
-    btn_probe: "一键测速直连节点",
-    btn_chsrc: "执行 chsrc 测速",
-    btn_save_clip: "保存到剪贴板历史",
-    placeholder_clip: "输入或粘贴常用代码/片段...",
-    label_soundpack: "机械轴音效包 (MechVibes++)",
-    label_level: "桌宠等级",
-    label_coins: "摸鱼金币",
-    label_keystrokes: "今日敲键",
-    label_openapi: "OpenAPI 3.1",
-    hint_cross_platform: "支持 Windows · Linux · Android 三端同源",
-  },
-  "en-US": {
-    app_title: "Lilyco Desk",
-    app_subtitle: "Cross-Platform Companion · MechVibes++ · Keyviz · Clipboard · chsrc · Direct-IP",
-    tab_pet: "Pet & SFX",
-    tab_clipboard: "Clipboard",
-    tab_tools: "Geek Tools",
-    btn_test_key: "Test Keystroke (Down/Up)",
-    btn_probe: "Probe Direct-IP Nodes",
-    btn_chsrc: "Run chsrc Measure",
-    btn_save_clip: "Save to Clipboard History",
-    placeholder_clip: "Type or paste a snippet to sync...",
-    label_soundpack: "Switch Soundpack (MechVibes++)",
-    label_level: "Pet Level",
-    label_coins: "Idle Coins",
-    label_keystrokes: "Keystrokes",
-    label_openapi: "OpenAPI 3.1",
-    hint_cross_platform: "Unified across Windows · Linux · Android",
-  },
+const CHSRC_TARGETS = [
+  "cargo",
+  "rustup",
+  "pip",
+  "npm",
+  "pnpm",
+  "go",
+  "docker",
+  "brew",
+  "apt",
+  "ubuntu",
+  "arch",
+  "conda",
+  "flutter",
+];
+
+const KEYVIZ_CLASSES: Record<KeyvizStyle, string> = {
+  mechanical:
+    "border-b-4 border-sky-400 bg-slate-800 text-sky-100 shadow-lg ring-1 ring-slate-600",
+  elevated: "bg-white text-slate-950 shadow-xl ring-1 ring-slate-300",
+  flat: "border border-slate-600 bg-slate-900 text-slate-100",
+  neon: "border border-fuchsia-400 bg-fuchsia-950/80 text-fuchsia-200 shadow-[0_0_16px_rgba(232,121,249,0.5)]",
 };
 
 export function App() {
@@ -69,133 +64,209 @@ export function App() {
   const [locale, setLocale] = useState<LocaleKey>("zh-CN");
   const [cfg, setCfg] = useState<ConfigResponse | null>(null);
   const [pet, setPet] = useState<PetState | null>(null);
-  const [switchId, setSwitchId] = useState("cherry-blue-pp");
+  const [petModel, setPetModel] = useState<"hero" | "spineboy">("hero");
+  const [customSpineFiles, setCustomSpineFiles] = useState<FileList | null>(null);
+  const [pulseCount, setPulseCount] = useState(0);
+
+  // MechVibes++ & Keyviz 1:1 settings
+  const [switchId, setSwitchId] = useState("cherrymx-blue-pbt");
+  const [mouseSfxEnabled, setMouseSfxEnabled] = useState(true);
+  const [volume, setVolume] = useState(75);
+  const [keyvizStyle, setKeyvizStyle] = useState<KeyvizStyle>("mechanical");
+  const [shortcutsOnly, setShortcutsOnly] = useState(false);
   const [keycaps, setKeycaps] = useState<FloatingKeycap[]>([]);
 
+  // Pomodoro Timer
+  const [pomoSecs, setPomoSecs] = useState(25 * 60);
+  const [pomoRunning, setPomoRunning] = useState(false);
+
+  // Clipboard (arboard + SQLite)
   const [clips, setClips] = useState<ClipEntry[]>([]);
   const [clipInput, setClipInput] = useState("");
-  const [probes, setProbes] = useState<ProbeResult[]>([]);
+  const [clipSearch, setClipSearch] = useState("");
+  const [clipToast, setClipToast] = useState<string | null>(null);
+
+  // Screenshot (xcap + SnowShot Pin)
+  const [monitors, setMonitors] = useState<MonitorSummary[]>([]);
+  const [pinnedShots, setPinnedShots] = useState<ScreenshotResult[]>([]);
+  const [shotBusy, setShotBusy] = useState(false);
+  const [shotError, setShotError] = useState<string | null>(null);
+
+  // Geek Tools (chsrc + Watt Direct-IP)
+  const [accelReport, setAccelReport] = useState<AccelReport | null>(null);
   const [probing, setProbing] = useState(false);
+  const [chsrcAction, setChsrcAction] = useState("measure");
   const [chsrcTarget, setChsrcTarget] = useState("cargo");
-  const [chsrcLog, setChsrcLog] = useState<string>("");
+  const [chsrcLog, setChsrcLog] = useState("");
 
-  const t = useCallback(
-    (key: string): string => {
-      const fromServer = cfg?.config.i18n[locale]?.[key];
-      if (fromServer) return fromServer;
-      return FALLBACK_I18N[locale][key] ?? key;
-    },
-    [cfg, locale]
-  );
-
-  const switches: SwitchProfile[] = cfg?.switches ?? [
-    { id: "cherry-blue-pp", name: "Cherry MX Blue (Down/Up)", down_freq_hz: 1950, up_freq_hz: 2650 },
-  ];
+  const isEn = locale === "en-US";
+  const switches: SwitchProfile[] = cfg?.switches ?? [];
   const activeSwitch = switches.find((s) => s.id === switchId) ?? switches[0];
+  const mouseProfile = switches.find((s) => s.kind === "mouse") ?? activeSwitch;
 
   useEffect(() => {
     fetchConfig()
       .then((c) => {
         setCfg(c);
-        if (c.switches.length > 0) setSwitchId(c.switches[0].id);
+        for (const sw of c.switches) {
+          if (sw.pack_url) void mechVibesAudio.preloadPack(sw);
+        }
       })
       .catch(() => {});
     fetchPet().then(setPet).catch(() => {});
     fetchClipboard().then(setClips).catch(() => {});
+    fetchMonitors().then(setMonitors).catch(() => {});
   }, []);
 
-  const triggerKey = useCallback(
-    (label: string, phase: KeyPhase) => {
-      mechVibesAudio.play(activeSwitch, phase);
-      if (phase === "down") {
-        const capId = Date.now() + Math.random();
-        setKeycaps((prev) => [...prev.slice(-5), { id: capId, label, phase }]);
-        setTimeout(() => {
-          setKeycaps((prev) => prev.filter((k) => k.id !== capId));
-        }, 900);
+  useEffect(() => {
+    if (!pomoRunning) return;
+    const timer = window.setInterval(() => {
+      setPomoSecs((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pomoRunning]);
+
+  const triggerInputEvent = useCallback(
+    (label: string, phase: KeyPhase, isShortcut: boolean, isMouse = false) => {
+      const profile = isMouse ? mouseProfile : activeSwitch;
+      if (profile) {
+        mechVibesAudio.volume = volume / 100;
+        mechVibesAudio.play(profile, phase, isMouse ? "1" : String((label.charCodeAt(0) % 45) + 1));
       }
-      sendKeystroke(label, phase, activeSwitch.id)
-        .then((res) => setPet(res.pet))
-        .catch(() => {});
+      if (phase === "down") {
+        setPulseCount((c) => c + 1);
+        if (!shortcutsOnly || isShortcut) {
+          setKeycaps((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.label === label) {
+              return [...prev.slice(0, -1), { ...last, count: last.count + 1 }];
+            }
+            const id = Date.now() + Math.random();
+            setTimeout(() => {
+              setKeycaps((cur) => cur.filter((k) => k.id !== id));
+            }, 1400);
+            return [...prev.slice(-4), { id, label, count: 1 }];
+          });
+        }
+      }
+      if (profile) {
+        sendKeystroke(label, phase, profile.id)
+          .then((res) => setPet(res.pet))
+          .catch(() => {});
+      }
     },
-    [activeSwitch]
+    [activeSwitch, mouseProfile, volume, shortcutsOnly]
   );
 
+  // Global keyboard & mouse listeners inside app
   useEffect(() => {
+    const formatCombo = (e: KeyboardEvent): { label: string; isShortcut: boolean } => {
+      const parts: string[] = [];
+      if (e.ctrlKey && e.key !== "Control") parts.push("Ctrl");
+      if (e.altKey && e.key !== "Alt") parts.push("Alt");
+      if (e.shiftKey && e.key !== "Shift") parts.push("Shift");
+      if (e.metaKey && e.key !== "Meta") parts.push("Meta");
+      const k = e.key === " " ? "SPACE" : e.key.length === 1 ? e.key.toUpperCase() : e.key.slice(0, 6);
+      parts.push(k);
+      return { label: parts.join(" + "), isShortcut: parts.length > 1 };
+    };
+
     const onDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.repeat) return;
-      triggerKey(e.key === " " ? "SPACE" : e.key.toUpperCase().slice(0, 8), "down");
+      const { label, isShortcut } = formatCombo(e);
+      triggerInputEvent(label, "down", isShortcut, false);
     };
     const onUp = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      triggerKey(e.key === " " ? "SPACE" : e.key.toUpperCase().slice(0, 8), "up");
+      const { label, isShortcut } = formatCombo(e);
+      triggerInputEvent(label, "up", isShortcut, false);
     };
+    const onMouseDown = (e: MouseEvent) => {
+      if (!mouseSfxEnabled) return;
+      if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement) return;
+      triggerInputEvent(e.button === 2 ? "R-CLICK" : "L-CLICK", "down", false, true);
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (!mouseSfxEnabled) return;
+      if (e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement) return;
+      triggerInputEvent(e.button === 2 ? "R-CLICK" : "L-CLICK", "up", false, true);
+    };
+
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
     return () => {
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [triggerKey]);
+  }, [triggerInputEvent, mouseSfxEnabled]);
 
-  const handleSaveClip = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!clipInput.trim()) return;
-    try {
-      await pushClipboard(clipInput.trim(), cfg?.platform_os ?? "web");
-      setClipInput("");
-      const updated = await fetchClipboard();
-      setClips(updated);
-    } catch {
-      // ignore
-    }
+  const reloadClips = async (q = clipSearch) => {
+    const list = await fetchClipboard(q);
+    setClips(list);
   };
 
-  const handleProbe = async () => {
-    setProbing(true);
+  const handleCapture = async (monitorIdx: number) => {
+    setShotBusy(true);
+    setShotError(null);
     try {
-      const res = await runAccelProbe();
-      setProbes(res);
+      const shot = await captureScreenshot(monitorIdx);
+      setPinnedShots((prev) => [shot, ...prev.slice(0, 5)]);
+    } catch (e) {
+      setShotError(String(e));
     } finally {
-      setProbing(false);
+      setShotBusy(false);
     }
   };
 
   const handleChsrc = async () => {
-    setChsrcLog("Running...");
+    setChsrcLog("Running chsrc sidecar...");
     try {
-      const res = await runChsrcMirror(chsrcTarget, true);
-      setChsrcLog(`[exit=${res.exit_code}] ${res.stdout || "OK"}`);
+      const res = await runChsrcMirror(chsrcAction, chsrcAction === "ls" ? "" : chsrcTarget);
+      setChsrcLog(`[exit=${res.exit_code}]\n${res.stdout || "OK"}`);
     } catch (err) {
       setChsrcLog(String(err));
     }
   };
 
   const xpPct = pet ? Math.min(100, Math.round((pet.progress.xp / pet.progress.xp_next) * 100)) : 0;
+  const pomoMin = String(Math.floor(pomoSecs / 60)).padStart(2, "0");
+  const pomoSec = String(pomoSecs % 60).padStart(2, "0");
 
   return (
     <div className="min-h-screen bg-slate-950 pb-24 text-slate-100 md:pb-8">
       {/* Header */}
       <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md bg-sky-500 px-2 py-0.5 text-xs font-black text-slate-950">
-                {t("app_title")}
+                Lilyco Desk
               </span>
-              <span className="text-xs text-slate-400">{t("hint_cross_platform")}</span>
+              <span className="text-xs text-slate-400">
+                {isEn
+                  ? "Windows · Linux · Android · 1:1 Full API"
+                  : "Windows · Linux · Android 三端同源 · 1:1 完整能力"}
+              </span>
             </div>
-            <p className="mt-1 truncate text-xs text-slate-400">{t("app_subtitle")}</p>
+            <p className="mt-1 truncate text-xs text-slate-400">
+              {isEn
+                ? "Spine 3.8/4.2 Pet · MechVibes++ Real OGG/M4A · Keyviz · arboard Clipboard · xcap SnowShot · chsrc · Direct-IP"
+                : "Spine 3.8/4.2 骨骼桌宠 · MechVibes++ 真实 OGG/M4A 音效 · Keyviz · arboard 剪贴板 · xcap 截图贴图 · chsrc · 直连测速"}
+            </p>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setLocale(locale === "zh-CN" ? "en-US" : "zh-CN")}
+              onClick={() => setLocale(isEn ? "zh-CN" : "en-US")}
               className="min-h-11 rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-slate-200 hover:border-sky-400"
             >
-              {locale === "zh-CN" ? "EN" : "中文"}
+              {isEn ? "中文" : "EN"}
             </button>
             <a
               href="/openapi.json"
@@ -203,14 +274,21 @@ export function App() {
               rel="noreferrer"
               className="flex min-h-11 items-center rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs font-bold text-sky-300 hover:border-sky-400"
             >
-              {t("label_openapi")}
+              OpenAPI 3.1
             </a>
           </div>
         </div>
 
         {/* Desktop Tabs */}
-        <nav className="mx-auto hidden max-w-5xl gap-2 px-4 pb-3 md:flex">
-          {(["pet", "clipboard", "tools"] as TabId[]).map((id) => (
+        <nav className="mx-auto hidden max-w-6xl gap-2 px-4 pb-3 md:flex">
+          {(
+            [
+              ["pet", isEn ? "Pet & MechVibes++ & Keyviz" : "🐾 桌宠 & 音效 & Keyviz"],
+              ["clipboard", isEn ? "OS Clipboard" : "📋 系统剪贴板"],
+              ["screenshot", isEn ? "SnowShot Pin" : "📸 截图贴图"],
+              ["tools", isEn ? "chsrc & Direct-IP" : "⚡ chsrc & 直连加速"],
+            ] as Array<[TabId, string]>
+          ).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -221,68 +299,125 @@ export function App() {
                   : "bg-slate-900 text-slate-300 hover:bg-slate-800"
               }`}
             >
-              {t(`tab_${id}`)}
+              {label}
             </button>
           ))}
         </nav>
       </header>
 
-      {/* Main Content */}
-      <main className="mx-auto max-w-5xl px-4 py-5">
+      <main className="mx-auto max-w-6xl px-4 py-5">
         {tab === "pet" && (
-          <section className="grid gap-4 md:grid-cols-2">
-            {/* Pet Stage + Keyviz Overlay */}
-            <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-black text-sky-300">
-                  {pet?.name ?? "Lumi"} · Lv.{pet?.progress.level ?? 1}
-                </span>
-                <span className="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-bold text-emerald-300">
-                  {pet?.mood ?? "chill"}
-                </span>
-              </div>
-
-              {/* Keyviz Floating Keycaps */}
-              <div className="my-6 flex min-h-28 flex-col items-center justify-center rounded-xl border border-slate-800 bg-slate-950/90 p-4">
-                <div className="flex flex-wrap justify-center gap-2">
-                  {keycaps.length === 0 ? (
-                    <span className="text-xs text-slate-500">Keyviz Overlay Ready</span>
-                  ) : (
-                    keycaps.map((k) => (
-                      <span
-                        key={k.id}
-                        className="animate-keycap rounded-lg border border-sky-400/60 bg-sky-500/20 px-3 py-1.5 font-mono text-sm font-black text-sky-200 shadow-lg"
-                      >
-                        {k.label}
-                      </span>
-                    ))
-                  )}
+          <section className="animate-panel grid gap-4 lg:grid-cols-2">
+            {/* Left: Real Spine 3.8/4.2 Pet + Keyviz + Pomodoro */}
+            <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-black text-sky-300">
+                    {pet?.name ?? "Lumi"} · Lv.{pet?.progress.level ?? 1}
+                  </span>
+                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
+                    {pet?.mood ?? "chill"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomSpineFiles(null);
+                      setPetModel("hero");
+                    }}
+                    className={`rounded-lg px-2.5 py-1 font-bold ${
+                      petModel === "hero" && !customSpineFiles
+                        ? "bg-sky-500 text-slate-950"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Hero
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomSpineFiles(null);
+                      setPetModel("spineboy");
+                    }}
+                    className={`rounded-lg px-2.5 py-1 font-bold ${
+                      petModel === "spineboy" && !customSpineFiles
+                        ? "bg-sky-500 text-slate-950"
+                        : "bg-slate-800 text-slate-300"
+                    }`}
+                  >
+                    Spineboy
+                  </button>
+                  <label className="cursor-pointer rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-bold text-amber-200">
+                    {isEn ? "Load .skel/.json" : "导 Spine Mod"}
+                    <input
+                      type="file"
+                      multiple
+                      accept=".skel,.json,.atlas,.png"
+                      onChange={(e) => setCustomSpineFiles(e.target.files)}
+                      className="hidden"
+                    />
+                  </label>
                 </div>
               </div>
 
-              {/* Stats Grid */}
+              <SpinePetCanvas
+                petId={petModel}
+                pulseCount={pulseCount}
+                customFiles={customSpineFiles}
+              />
+
+              {/* Keyviz 1:1 Visualizer Bar */}
+              <div className="flex min-h-16 flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3">
+                {keycaps.length === 0 ? (
+                  <span className="text-xs text-slate-500">
+                    {isEn
+                      ? "Type any key or combo (Ctrl+Shift+K) for Keyviz"
+                      : "敲击任意按键或组合键 (Ctrl+Shift+K) 触发 Keyviz 特效"}
+                  </span>
+                ) : (
+                  keycaps.map((k) => (
+                    <span
+                      key={k.id}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs font-black ${KEYVIZ_CLASSES[keyvizStyle]}`}
+                    >
+                      <span>{k.label}</span>
+                      {k.count > 1 && (
+                        <span className="rounded bg-amber-400 px-1 text-[10px] text-slate-950">
+                          ×{k.count}
+                        </span>
+                      )}
+                    </span>
+                  ))
+                )}
+              </div>
+
+              {/* Stats + Pomodoro */}
               <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-xl bg-slate-950 p-2.5">
-                  <div className="text-slate-400">{t("label_level")}</div>
-                  <div className="mt-0.5 font-mono text-base font-black text-white">
-                    {pet?.progress.level ?? 1}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-slate-950 p-2.5">
-                  <div className="text-slate-400">{t("label_coins")}</div>
-                  <div className="mt-0.5 font-mono text-base font-black text-amber-300">
+                <div className="rounded-xl bg-slate-950 p-2">
+                  <div className="text-slate-400">{isEn ? "Coins" : "摸鱼金币"}</div>
+                  <div className="font-mono text-base font-black text-amber-300">
                     {pet?.progress.coins ?? 0}
                   </div>
                 </div>
-                <div className="rounded-xl bg-slate-950 p-2.5">
-                  <div className="text-slate-400">{t("label_keystrokes")}</div>
-                  <div className="mt-0.5 font-mono text-base font-black text-sky-300">
+                <div className="rounded-xl bg-slate-950 p-2">
+                  <div className="text-slate-400">{isEn ? "Keystrokes" : "今日敲键"}</div>
+                  <div className="font-mono text-base font-black text-sky-300">
                     {pet?.keystrokes ?? 0}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setPomoRunning((r) => !r)}
+                  className="rounded-xl border border-slate-800 bg-slate-950 p-2 hover:border-emerald-400"
+                >
+                  <div className="text-slate-400">{isEn ? "Pomodoro" : "番茄钟"}</div>
+                  <div className="font-mono text-base font-black text-emerald-300">
+                    {pomoMin}:{pomoSec}
+                  </div>
+                </button>
               </div>
-
-              <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-950">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-950">
                 <div
                   className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all"
                   style={{ width: `${xpPct}%` }}
@@ -290,55 +425,155 @@ export function App() {
               </div>
             </div>
 
-            {/* MechVibes++ Switch Controls */}
-            <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-              <h2 className="text-sm font-black text-white">{t("label_soundpack")}</h2>
+            {/* Right: MechVibes++ Real Soundpacks & Keyviz Controls */}
+            <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-black text-white">
+                  {isEn ? "MechVibes++ Soundpacks (Real OGG/M4A)" : "MechVibes++ 真实机械轴/鼠标音效包"}
+                </h2>
+                <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={mouseSfxEnabled}
+                    onChange={(e) => setMouseSfxEnabled(e.target.checked)}
+                  />
+                  {isEn ? "Mouse G502 SFX" : "鼠标点击音"}
+                </label>
+              </div>
+
               <div className="space-y-2">
                 {switches.map((sw) => (
                   <button
                     key={sw.id}
                     type="button"
-                    onClick={() => setSwitchId(sw.id)}
-                    className={`flex min-h-11 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
+                    onClick={() => {
+                      setSwitchId(sw.id);
+                      void mechVibesAudio.preloadPack(sw);
+                    }}
+                    className={`flex min-h-11 w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs font-bold ${
                       switchId === sw.id
                         ? "border-sky-400 bg-sky-500/15 text-white"
                         : "border-slate-800 bg-slate-950 text-slate-300"
                     }`}
                   >
                     <span>{sw.name}</span>
-                    <span className="font-mono text-[11px] text-slate-400">
-                      {sw.down_freq_hz}/{sw.up_freq_hz}Hz
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                      {sw.pack_url ? "REAL AUDIO" : "SYNTH"}
                     </span>
                   </button>
                 ))}
               </div>
 
+              <div className="flex items-center gap-3 text-xs">
+                <span className="text-slate-400">{isEn ? "Volume" : "音量"}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  className="flex-1"
+                />
+                <span className="w-9 text-right font-mono">{volume}%</span>
+              </div>
+
+              {/* Keyviz Style & Filter */}
+              <div className="space-y-2 border-t border-slate-800 pt-3">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-slate-200">
+                    {isEn ? "Keyviz Style" : "Keyviz 键帽风格"}
+                  </span>
+                  <label className="flex items-center gap-1.5 text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={shortcutsOnly}
+                      onChange={(e) => setShortcutsOnly(e.target.checked)}
+                    />
+                    {isEn ? "Shortcuts Only" : "仅显示快捷键"}
+                  </label>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(["mechanical", "elevated", "flat", "neon"] as KeyvizStyle[]).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setKeyvizStyle(st)}
+                      className={`min-h-11 rounded-lg text-xs font-bold capitalize ${
+                        keyvizStyle === st
+                          ? "bg-amber-400 text-slate-950"
+                          : "bg-slate-950 text-slate-300"
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <button
                 type="button"
-                onMouseDown={() => triggerKey("TAP", "down")}
-                onMouseUp={() => triggerKey("TAP", "up")}
+                onMouseDown={() => triggerInputEvent("Ctrl + K", "down", true, false)}
+                onMouseUp={() => triggerInputEvent("Ctrl + K", "up", true, false)}
                 className="min-h-12 w-full rounded-xl bg-sky-500 px-4 text-sm font-black text-slate-950 hover:bg-sky-400"
               >
-                {t("btn_test_key")}
+                {isEn ? "Test Key-Down / Key-Up (Real OGG)" : "测试双段按键音 (真实 Cherry MX OGG)"}
               </button>
             </div>
           </section>
         )}
 
         {tab === "clipboard" && (
-          <section className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-            <form onSubmit={handleSaveClip} className="flex flex-col gap-2 sm:flex-row">
+          <section className="animate-panel space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await syncOsClipboard();
+                    await reloadClips();
+                    setClipToast(isEn ? "Synced from OS clipboard!" : "已从系统剪贴板同步！");
+                  } catch (e) {
+                    setClipToast(String(e));
+                  }
+                }}
+                className="min-h-11 rounded-xl bg-emerald-500 px-4 text-xs font-black text-slate-950 hover:bg-emerald-400"
+              >
+                {isEn ? "Pull Real OS Clipboard (arboard)" : "📥 读取真实系统剪贴板 (arboard)"}
+              </button>
+              <input
+                value={clipSearch}
+                onChange={(e) => {
+                  setClipSearch(e.target.value);
+                  void reloadClips(e.target.value);
+                }}
+                placeholder={isEn ? "Search history..." : "搜索剪贴板历史..."}
+                className="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+              />
+            </div>
+
+            {clipToast && <p className="text-xs text-amber-300">{clipToast}</p>}
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!clipInput.trim()) return;
+                await pushClipboard(clipInput.trim(), cfg?.platform_os ?? "web");
+                setClipInput("");
+                await reloadClips();
+              }}
+              className="flex flex-col gap-2 sm:flex-row"
+            >
               <input
                 value={clipInput}
                 onChange={(e) => setClipInput(e.target.value)}
-                placeholder={t("placeholder_clip")}
+                placeholder={isEn ? "Save snippet..." : "输入或粘贴常用代码片段..."}
                 className="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
               />
               <button
                 type="submit"
-                className="min-h-11 rounded-xl bg-sky-500 px-5 text-sm font-black text-slate-950 hover:bg-sky-400"
+                className="min-h-11 rounded-xl bg-sky-500 px-5 text-sm font-black text-slate-950"
               >
-                {t("btn_save_clip")}
+                {isEn ? "Save" : "保存"}
               </button>
             </form>
 
@@ -346,12 +581,107 @@ export function App() {
               {clips.map((c) => (
                 <div
                   key={c.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
                 >
-                  <span className="min-w-0 break-all font-mono text-slate-200">{c.content}</span>
-                  <span className="shrink-0 rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
-                    {c.source_os}
+                  <span className="min-w-0 flex-1 break-all font-mono text-slate-200">
+                    {c.pinned ? "📌 " : ""}
+                    {c.content}
                   </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await copyClipboardToOs(c.id).catch(() => {});
+                        setClipToast(isEn ? "Copied to OS!" : "已写入系统剪贴板！");
+                      }}
+                      className="rounded-lg bg-slate-800 px-2.5 py-1.5 font-bold text-sky-300"
+                    >
+                      {isEn ? "Copy" : "复制"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await toggleClipboardPin(c.id);
+                        await reloadClips();
+                      }}
+                      className="rounded-lg bg-slate-800 px-2.5 py-1.5 font-bold text-amber-300"
+                    >
+                      {c.pinned ? "Unpin" : "Pin"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteClipboardItem(c.id);
+                        await reloadClips();
+                      }}
+                      className="rounded-lg bg-slate-800 px-2.5 py-1.5 font-bold text-rose-300"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {tab === "screenshot" && (
+          <section className="animate-panel space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-black text-white">
+                  {isEn ? "SnowShot-Style Screen Capture & Pin (xcap)" : "SnowShot 风格真实跨平台截图贴图 (xcap)"}
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {monitors.length > 0
+                    ? `${monitors.length} monitor(s) detected`
+                    : "Click Capture to grab primary display"}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {(monitors.length > 0 ? monitors : [{ id: 0, name: "Primary", width: 0, height: 0 }]).map(
+                  (m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      disabled={shotBusy}
+                      onClick={() => handleCapture(m.id)}
+                      className="min-h-11 rounded-xl bg-sky-500 px-4 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                    >
+                      {shotBusy
+                        ? "..."
+                        : `📸 ${isEn ? "Capture" : "截取"} ${m.name} ${m.width ? `(${m.width}×${m.height})` : ""}`}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {shotError && (
+              <p className="rounded-xl border border-rose-500/40 bg-rose-950/50 p-3 text-xs text-rose-200">
+                {shotError}
+              </p>
+            )}
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {pinnedShots.map((s, idx) => (
+                <div
+                  key={idx}
+                  className="overflow-hidden rounded-xl border border-amber-400/50 bg-slate-950 shadow-xl"
+                >
+                  <div className="flex items-center justify-between bg-slate-900 px-3 py-1.5 text-xs">
+                    <span className="font-bold text-amber-300">
+                      📌 {s.monitor_name} ({s.width}×{s.height})
+                    </span>
+                    <a
+                      href={s.data_url}
+                      download={`lilyco-shot-${idx + 1}.png`}
+                      className="font-bold text-sky-300 hover:underline"
+                    >
+                      PNG ↓
+                    </a>
+                  </div>
+                  <img src={s.data_url} alt={s.monitor_name} className="w-full object-contain" />
                 </div>
               ))}
             </div>
@@ -359,61 +689,92 @@ export function App() {
         )}
 
         {tab === "tools" && (
-          <section className="grid gap-4 md:grid-cols-2">
-            {/* GitHub / Steam Direct-IP Latency Prober */}
+          <section className="animate-panel grid gap-4 md:grid-cols-2">
+            {/* Watt Toolkit Direct-IP & Hosts Accelerator */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+              <h2 className="text-sm font-black text-emerald-300">
+                {isEn ? "Direct-IP Accelerator (GitHub / Steam)" : "⚡ GitHub / Steam 优选直连 IP 测速 & Hosts 生成"}
+              </h2>
               <button
                 type="button"
                 disabled={probing}
-                onClick={handleProbe}
+                onClick={async () => {
+                  setProbing(true);
+                  try {
+                    setAccelReport(await runAccelProbe());
+                  } finally {
+                    setProbing(false);
+                  }
+                }}
                 className="min-h-11 w-full rounded-xl bg-emerald-500 px-4 text-sm font-black text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
               >
-                {probing ? "..." : t("btn_probe")}
+                {probing ? "..." : isEn ? "Race All Resolved IPs" : "一键竞速测速全部节点"}
               </button>
-              <div className="space-y-2">
-                {probes.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs"
-                  >
-                    <div>
-                      <div className="font-bold text-white">{p.label}</div>
-                      <div className="font-mono text-[11px] text-slate-400">
-                        {p.resolved_ip ?? "timeout"}
+              {accelReport && (
+                <>
+                  <div className="space-y-1.5">
+                    {accelReport.results.map((p) => (
+                      <div
+                        key={p.id}
+                        className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-3 py-2 text-xs"
+                      >
+                        <div>
+                          <div className="font-bold text-white">{p.label}</div>
+                          <div className="font-mono text-[11px] text-slate-400">
+                            {p.resolved_ip ?? "timeout"}
+                          </div>
+                        </div>
+                        <span className="font-mono font-black text-emerald-300">
+                          {p.latency_ms !== null ? `${p.latency_ms} ms` : "N/A"}
+                        </span>
                       </div>
-                    </div>
-                    <span className="font-mono font-black text-emerald-300">
-                      {p.latency_ms !== null ? `${p.latency_ms} ms` : "N/A"}
-                    </span>
+                    ))}
                   </div>
-                ))}
-              </div>
+                  <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-sky-200">
+                    {accelReport.hosts_block}
+                  </pre>
+                </>
+              )}
             </div>
 
-            {/* chsrc External Sidecar Runner */}
+            {/* Real chsrc Sidecar (ls / measure / get / set / reset) */}
             <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-              <div className="flex gap-2">
+              <h2 className="text-sm font-black text-amber-300">
+                {isEn ? "chsrc Mirror Switcher (Real CLI Sidecar)" : "🔧 chsrc 全平台换源 (真实 CLI Sidecar)"}
+              </h2>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  value={chsrcAction}
+                  onChange={(e) => setChsrcAction(e.target.value)}
+                  className="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+                >
+                  <option value="ls">ls (列出源)</option>
+                  <option value="measure">measure (测速)</option>
+                  <option value="get">get (当前源)</option>
+                  <option value="set">set (一键换源)</option>
+                  <option value="reset">reset (恢复默认)</option>
+                </select>
                 <select
                   value={chsrcTarget}
                   onChange={(e) => setChsrcTarget(e.target.value)}
-                  className="min-h-11 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
+                  className="min-h-11 rounded-xl border border-slate-700 bg-slate-950 px-3 text-base text-white"
                 >
-                  {["cargo", "pip", "npm", "rustup", "go", "docker", "arch"].map((tgt) => (
+                  {CHSRC_TARGETS.map((tgt) => (
                     <option key={tgt} value={tgt}>
                       {tgt}
                     </option>
                   ))}
                 </select>
-                <button
-                  type="button"
-                  onClick={handleChsrc}
-                  className="min-h-11 rounded-xl bg-amber-400 px-4 text-sm font-black text-slate-950 hover:bg-amber-300"
-                >
-                  {t("btn_chsrc")}
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={handleChsrc}
+                className="min-h-11 w-full rounded-xl bg-amber-400 px-4 text-sm font-black text-slate-950 hover:bg-amber-300"
+              >
+                {isEn ? `Run chsrc ${chsrcAction}` : `执行 chsrc ${chsrcAction} ${chsrcAction === "ls" ? "" : chsrcTarget}`}
+              </button>
               {chsrcLog && (
-                <pre className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-xs whitespace-pre-wrap text-slate-300">
+                <pre className="max-h-72 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] whitespace-pre-wrap text-slate-300">
                   {chsrcLog}
                 </pre>
               )}
@@ -422,12 +783,19 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom TabBar (Cross-platform Delivery Hardline #1 & #3) */}
+      {/* Mobile Bottom TabBar (4 tabs, zero horizontal overflow) */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 border-t border-slate-800 bg-slate-950/95 md:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-slate-800 bg-slate-950/95 md:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
-        {(["pet", "clipboard", "tools"] as TabId[]).map((id) => (
+        {(
+          [
+            ["pet", isEn ? "Pet" : "桌宠"],
+            ["clipboard", isEn ? "Clip" : "剪贴板"],
+            ["screenshot", isEn ? "Shot" : "截图"],
+            ["tools", isEn ? "Tools" : "工具"],
+          ] as Array<[TabId, string]>
+        ).map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -436,7 +804,7 @@ export function App() {
               tab === id ? "text-sky-400" : "text-slate-400"
             }`}
           >
-            {t(`tab_${id}`)}
+            {label}
           </button>
         ))}
       </nav>

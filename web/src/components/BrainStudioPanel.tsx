@@ -60,6 +60,14 @@ interface BrainStudioPanelProps {
   isEn: boolean;
 }
 
+const HUMAN_TOOL_PRESETS = [
+  { id: "vision", label: "👁 视力" },
+  { id: "hearing", label: "👂 听力" },
+  { id: "touch", label: "✋ 触觉键鼠" },
+  { id: "thinking", label: "🧠 思考" },
+  { id: "knowledge_refs", label: "📚 百科/梗参考" },
+] as const;
+
 const QUICK_PROMPTS = [
   "看看我 Moji 书架有哪些漫画",
   "帮我用 OCR 一起看看孤独小姐第 2 页画了什么",
@@ -84,6 +92,13 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [providers, setProviders] = useState<ProviderManifestSummary[]>([]);
   const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
   const [activePrompt, setActivePrompt] = useState("");
+  const [humanTools, setHumanTools] = useState<string[]>([
+    "vision",
+    "hearing",
+    "touch",
+    "thinking",
+    "knowledge_refs",
+  ]);
   const [activeHumanUsage, setActiveHumanUsage] = useState<HarnessHumanUsage | undefined>(undefined);
   const firstKeyAtRef = useRef<number | null>(null);
   const lastAiDoneAtRef = useRef<number | null>(null);
@@ -169,6 +184,9 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
       prompt: clean,
       minicpm_endpoint: endpoint || undefined,
       minicpm_model: model || undefined,
+      human_tools: humanTools.map(
+        (id) => HUMAN_TOOL_PRESETS.find((p) => p.id === id)?.label ?? id
+      ),
     });
     lastAiDoneAtRef.current = performance.now();
     await reloadAll(memQuery);
@@ -255,6 +273,31 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             </button>
           )}
         </form>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span className="font-mono text-[var(--moji-muted)]">人类已启用工具：</span>
+          {HUMAN_TOOL_PRESETS.map((ht) => {
+            const active = humanTools.includes(ht.id);
+            return (
+              <button
+                key={ht.id}
+                type="button"
+                onClick={() =>
+                  setHumanTools((prev) =>
+                    prev.includes(ht.id) ? prev.filter((x) => x !== ht.id) : [...prev, ht.id]
+                  )
+                }
+                className={`rounded-full border px-2.5 py-0.5 font-mono transition ${
+                  active
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    : "border-[var(--moji-line)] bg-[var(--moji-inset)] text-[var(--moji-muted)] line-through opacity-60"
+                }`}
+              >
+                {ht.label}
+              </button>
+            );
+          })}
+        </div>
 
         <div className="flex flex-wrap gap-1.5">
           {QUICK_PROMPTS.map((q) => (

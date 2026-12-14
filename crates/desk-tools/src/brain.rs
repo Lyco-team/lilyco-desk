@@ -63,6 +63,7 @@ pub struct BrainChatRequest {
     pub prompt: String,
     pub minicpm_endpoint: Option<String>,
     pub minicpm_model: Option<String>,
+    pub human_tools: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -1721,6 +1722,16 @@ pub async fn run_brain_agent(
             catalog_prompt.push_str(&format!("- {k}: {v}\n"));
         }
     }
+    if let Some(ht) = &req.human_tools {
+        let joined = if ht.is_empty() {
+            "无（请极简回复）".to_string()
+        } else {
+            ht.join("、")
+        };
+        catalog_prompt.push_str(&format!(
+            "\n\n博士当前启用的人类感官与工具上下文：{joined}（若未启用视力请避免依赖图片、若未启用听力请用清晰文字呈现）。"
+        ));
+    }
     let working_memory = load_recent_working_memory(store, 3);
     if !working_memory.is_empty() {
         catalog_prompt.push_str("\n\n最近对话（短期工作记忆）：\n");
@@ -2021,6 +2032,16 @@ pub async fn run_brain_agent_stream(
         for (k, v) in &profile_items {
             catalog_prompt.push_str(&format!("- {k}: {v}\n"));
         }
+    }
+    if let Some(ht) = &req.human_tools {
+        let joined = if ht.is_empty() {
+            "无（请极简回复）".to_string()
+        } else {
+            ht.join("、")
+        };
+        catalog_prompt.push_str(&format!(
+            "\n\n博士当前启用的人类感官与工具上下文：{joined}（若未启用视力请避免依赖图片、若未启用听力请用清晰文字呈现）。"
+        ));
     }
     let working_memory = load_recent_working_memory(&store, 3);
     if !working_memory.is_empty() {

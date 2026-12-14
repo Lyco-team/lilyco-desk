@@ -244,6 +244,48 @@ fn run_sqlite_ro_query(db_raw: &str, sql: &str) -> Result<String, DeskError> {
 fn compact_http_body(raw: &str) -> String {
     let trimmed = raw.trim();
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        // Baidu Baike LemmaCard JSON (`title` + `desc` + `abstract`)
+        if let Some(abs) = val.get("abstract").and_then(|v| v.as_str()) {
+            let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("词条");
+            let desc = val.get("desc").and_then(|v| v.as_str()).unwrap_or("");
+            let short_abs: String = abs.chars().take(420).collect();
+            return if desc.is_empty() {
+                format!("【百度百科 · {title}】{short_abs}")
+            } else {
+                format!("【百度百科 · {title}（{desc}）】{short_abs}")
+            };
+        }
+        // Wikipedia REST summary JSON (`title` + `extract`)
+        if let Some(extract) = val.get("extract").and_then(|v| v.as_str()) {
+            let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("维基百科");
+            let short_ext: String = extract.chars().take(420).collect();
+            return format!("【维基百科 · {title}】{short_ext}");
+        }
+        // Baidu Realtime Hot Board JSON (`data.cards[0].content[0].content`)
+        if let Some(items) = val
+            .pointer("/data/cards/0/content/0/content")
+            .and_then(|v| v.as_array())
+        {
+            let lines: Vec<String> = items
+                .iter()
+                .filter_map(|it| {
+                    let word = it.get("word").and_then(|v| v.as_str())?;
+                    let desc = it.get("desc").and_then(|v| v.as_str()).unwrap_or("");
+                    if desc.is_empty() {
+                        Some(word.to_string())
+                    } else {
+                        let d: String = desc.chars().take(48).collect();
+                        Some(format!("{word} — {d}"))
+                    }
+                })
+                .take(8)
+                .enumerate()
+                .map(|(i, s)| format!("{}. {s}", i + 1))
+                .collect();
+            if !lines.is_empty() {
+                return format!("当前实时热搜 Top {}：\n{}", lines.len(), lines.join("\n"));
+            }
+        }
         // Compact formatting for common song/lyrics/list JSON payloads so 4B models read cleanly
         if let Some(arr) = val.get("results").and_then(|v| v.as_array()) {
             let lines: Vec<String> = arr

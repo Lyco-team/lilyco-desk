@@ -1,0 +1,6 @@
+references/
+node_modules/
+dist/
+target/
+*.db
+.DS_Store

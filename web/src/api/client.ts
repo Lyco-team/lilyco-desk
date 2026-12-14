@@ -458,3 +458,46 @@ export async function openKuakeLogin(): Promise<void> {
     throw new Error(data.message ?? `HTTP ${res.status}`);
   }
 }
+
+export interface MarketToolSpec {
+  name: string;
+  provider: string;
+  kind: "builtin" | "http" | "cli" | string;
+  description: string;
+  endpoint_or_cmd: string;
+  installed: boolean;
+}
+
+export async function fetchToolMarket(): Promise<MarketToolSpec[]> {
+  const res = await fetch("/api/brain/market");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as MarketToolSpec[];
+}
+
+export async function installMarketTool(name: string): Promise<MarketToolSpec> {
+  const res = await fetch("/api/brain/market/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  const data = (await res.json()) as MarketToolSpec & { message?: string };
+  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export async function registerCustomTool(payload: {
+  name: string;
+  provider?: string;
+  kind: "http" | "cli";
+  description: string;
+  endpoint_or_cmd: string;
+}): Promise<MarketToolSpec> {
+  const res = await fetch("/api/brain/market/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as MarketToolSpec & { message?: string };
+  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+  return data;
+}

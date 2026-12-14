@@ -22,10 +22,11 @@ use desk_tools::{
     },
     brain::{
         check_minicpm_online, default_gguf_path, discover_ecosystem_tools, download_minicpm_gguf,
-        open_kuake_login_browser, run_ambient_companion, run_brain_agent, AmbientCheckRequest,
-        AmbientCheckResponse, AmbientContext, BrainChatRequest, BrainChatResponse, BrainMemory,
-        BrainSchedule, BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest,
-        EcosystemTool, SaveSecretsRequest, SecretsStatus,
+        install_market_tool, market_catalog, open_kuake_login_browser, run_ambient_companion,
+        run_brain_agent, AmbientCheckRequest, AmbientCheckResponse, AmbientContext,
+        BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule, BrainStatus, BrainStore,
+        BrainToolStep, CreateScheduleRequest, EcosystemTool, InstallMarketToolRequest,
+        MarketToolSpec, RegisterToolRequest, SaveSecretsRequest, SecretsStatus,
     },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
@@ -195,6 +196,9 @@ struct OkResponse {
         post_brain_llm_download,
         post_brain_llm_launch,
         post_brain_ambient,
+        get_brain_market,
+        post_brain_market_install,
+        post_brain_market_register,
         post_kuake_login
     ),
     components(schemas(
@@ -238,6 +242,9 @@ struct OkResponse {
         AmbientContext,
         AmbientCheckRequest,
         AmbientCheckResponse,
+        MarketToolSpec,
+        RegisterToolRequest,
+        InstallMarketToolRequest,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -918,6 +925,77 @@ async fn post_brain_ambient(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/brain/market",
+    responses((status = 200, body = [MarketToolSpec]))
+)]
+async fn get_brain_market(State(state): State<AppState>) -> impl IntoResponse {
+    Json(market_catalog(&state.brain))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/market/install",
+    request_body = InstallMarketToolRequest,
+    responses((status = 200, body = MarketToolSpec), (status = 400, body = ApiErrorBody))
+)]
+async fn post_brain_market_install(
+    State(state): State<AppState>,
+    Json(req): Json<InstallMarketToolRequest>,
+) -> impl IntoResponse {
+    match install_market_tool(&state.brain, &req.name) {
+        Ok(spec) => Json(spec).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/market/register",
+    request_body = RegisterToolRequest,
+    responses((status = 201, body = MarketToolSpec), (status = 400, body = ApiErrorBody))
+)]
+async fn post_brain_market_register(
+    State(state): State<AppState>,
+    Json(req): Json<RegisterToolRequest>,
+) -> impl IntoResponse {
+    let kind = req.kind.trim().to_ascii_lowercase();
+    if kind != "http" && kind != "cli" {
+        return error_response(DeskError::InvalidInput {
+            field: "kind".to_string(),
+            reason: "kind 仅支持 http 或 cli".to_string(),
+        })
+        .into_response();
+    }
+    let endpoint = req.endpoint_or_cmd.trim();
+    if endpoint.is_empty() {
+        return error_response(DeskError::InvalidInput {
+            field: "endpoint_or_cmd".to_string(),
+            reason: "endpoint_or_cmd 不能为空".to_string(),
+        })
+        .into_response();
+    }
+    let spec = MarketToolSpec {
+        name: req.name.trim().to_string(),
+        provider: req
+            .provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("custom-user")
+            .to_string(),
+        kind,
+        description: req.description.trim().to_string(),
+        endpoint_or_cmd: endpoint.to_string(),
+        installed: true,
+    };
+    match state.brain.upsert_tool(&spec) {
+        Ok(()) => (StatusCode::CREATED, Json(spec)).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
     post,
     path = "/api/tools/kuake/login",
     responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
@@ -960,6 +1038,12 @@ fn build_router(state: AppState) -> Router {
         .route("/api/brain/llm/download", post(post_brain_llm_download))
         .route("/api/brain/llm/launch", post(post_brain_llm_launch))
         .route("/api/brain/ambient", post(post_brain_ambient))
+        .route("/api/brain/market", get(get_brain_market))
+        .route("/api/brain/market/install", post(post_brain_market_install))
+        .route(
+            "/api/brain/market/register",
+            post(post_brain_market_register),
+        )
         .route("/api/tools/kuake/login", post(post_kuake_login))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))

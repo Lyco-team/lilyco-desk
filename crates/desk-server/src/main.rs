@@ -35,10 +35,47 @@ use tokio::sync::broadcast;
 use tower_http::cors::CorsLayer;
 use utoipa::{OpenApi, ToSchema};
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+struct PetBehaviorHooks {
+    idle: String,
+    walk: String,
+    keystroke: String,
+    click: String,
+    sleep: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+struct PetBehaviorConfig {
+    auto_walk: bool,
+    walk_speed: f32,
+    sleep_after_secs: u32,
+    global_sound: bool,
+    hooks: PetBehaviorHooks,
+}
+
+impl Default for PetBehaviorConfig {
+    fn default() -> Self {
+        Self {
+            auto_walk: true,
+            walk_speed: 1.4,
+            sleep_after_secs: 45,
+            global_sound: true,
+            hooks: PetBehaviorHooks {
+                idle: "Relax".to_string(),
+                walk: "Move".to_string(),
+                keystroke: "Interact".to_string(),
+                click: "Special".to_string(),
+                sleep: "Sleep".to_string(),
+            },
+        }
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     config: Arc<DeskConfig>,
     pet: Arc<Mutex<PetState>>,
+    behavior: Arc<Mutex<PetBehaviorConfig>>,
     clipboard: ClipboardStore,
     events_tx: broadcast::Sender<String>,
 }
@@ -135,7 +172,9 @@ struct OkResponse {
         post_chsrc,
         get_arknights_operators,
         post_arknights_download,
-        post_overlay_launch
+        post_overlay_launch,
+        get_pet_behavior,
+        put_pet_behavior
     ),
     components(schemas(
         DeskConfig,
@@ -162,6 +201,8 @@ struct OkResponse {
         ArknightsOperatorInfo,
         DownloadOperatorReq,
         OverlayLaunchRequest,
+        PetBehaviorConfig,
+        PetBehaviorHooks,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -516,11 +557,95 @@ async fn post_overlay_launch(Json(req): Json<OverlayLaunchRequest>) -> impl Into
     .into_response()
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/pet/behavior",
+    responses((status = 200, body = PetBehaviorConfig))
+)]
+async fn get_pet_behavior(State(state): State<AppState>) -> impl IntoResponse {
+    let cfg = match state.behavior.lock() {
+        Ok(g) => g.clone(),
+        Err(e) => e.into_inner().clone(),
+    };
+    Json(cfg)
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/pet/behavior",
+    request_body = PetBehaviorConfig,
+    responses((status = 200, body = PetBehaviorConfig))
+)]
+async fn put_pet_behavior(
+    State(state): State<AppState>,
+    Json(req): Json<PetBehaviorConfig>,
+) -> impl IntoResponse {
+    let updated = {
+        let mut guard = match state.behavior.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        *guard = req;
+        guard.clone()
+    };
+    if let Ok(payload) = serde_json::to_string(&serde_json::json!({
+        "type": "behavior_updated",
+        "behavior": updated,
+    })) {
+        let _ = state.events_tx.send(payload);
+    }
+    Json(updated)
+}
+
+#[cfg(not(target_os = "android"))]
+fn spawn_global_input_hook(
+    config: Arc<DeskConfig>,
+    pet: Arc<Mutex<PetState>>,
+    events_tx: broadcast::Sender<String>,
+) {
+    std::thread::spawn(move || {
+        let callback = move |event: rdev::Event| {
+            let (kind, label) = match event.event_type {
+                rdev::EventType::KeyPress(key) => ("key_down", format!("{key:?}")),
+                rdev::EventType::KeyRelease(key) => ("key_up", format!("{key:?}")),
+                rdev::EventType::ButtonPress(btn) => ("mouse_down", format!("{btn:?}")),
+                rdev::EventType::ButtonRelease(btn) => ("mouse_up", format!("{btn:?}")),
+                _ => return,
+            };
+
+            let pet_snapshot = if kind == "key_down" || kind == "mouse_down" {
+                let mut guard = match pet.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                guard.record_keystroke(&config.pet);
+                Some(guard.clone())
+            } else {
+                None
+            };
+
+            if let Ok(payload) = serde_json::to_string(&serde_json::json!({
+                "type": "global_input",
+                "kind": kind,
+                "label": label,
+                "pet": pet_snapshot,
+            })) {
+                let _ = events_tx.send(payload);
+            }
+        };
+
+        if let Err(err) = rdev::listen(callback) {
+            eprintln!("global input hook inactive (non-fatal): {err:?}");
+        }
+    });
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(get_openapi))
         .route("/api/config", get(get_config))
         .route("/api/pet", get(get_pet))
+        .route("/api/pet/behavior", get(get_pet_behavior).put(put_pet_behavior))
         .route("/api/pet/keystroke", post(post_keystroke))
         .route("/api/pet/overlay/launch", post(post_overlay_launch))
         .route("/api/arknights/operators", get(get_arknights_operators))
@@ -559,12 +684,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = config.app.server_port;
     let db_path = std::env::var("DESK_DB").unwrap_or_else(|_| "lilyco_desk.db".to_string());
     let clipboard = ClipboardStore::open(&db_path, config.app.max_clipboard_items)?;
-    let pet = PetState::new(&config.pet);
-    let (events_tx, _) = broadcast::channel(128);
+    let pet = Arc::new(Mutex::new(PetState::new(&config.pet)));
+    let behavior = Arc::new(Mutex::new(PetBehaviorConfig::default()));
+    let (events_tx, _) = broadcast::channel(256);
+
+    let config = Arc::new(config);
+    #[cfg(not(target_os = "android"))]
+    spawn_global_input_hook(Arc::clone(&config), Arc::clone(&pet), events_tx.clone());
 
     let state = AppState {
-        config: Arc::new(config),
-        pet: Arc::new(Mutex::new(pet)),
+        config,
+        pet,
+        behavior,
         clipboard,
         events_tx,
     };

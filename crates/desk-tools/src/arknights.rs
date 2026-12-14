@@ -19,6 +19,11 @@ pub struct DownloadOperatorReq {
     pub char_id: String,
 }
 
+const ARK_MODELS_HOSTS: &[&str] = &[
+    "https://cdn.jsdelivr.net/gh/isHarryh/Ark-Models@main/models",
+    "https://raw.githubusercontent.com/isHarryh/Ark-Models/main/models",
+];
+
 const HOSTS: &[&str] = &[
     "https://raw.githubusercontent.com/fexli/ArknightsResource/main",
     "https://cdn.jsdelivr.net/gh/fexli/ArknightsResource@main",
@@ -134,11 +139,38 @@ pub async fn download_operator(char_id: &str) -> Result<PathBuf, DeskError> {
             reason: format!("http client error: {e}"),
         })?;
 
-    // Prefer Dorm/Build chibi skeleton first (cute desktop pet!), then Front/Spine fallback
-    let candidates = [
-        format!("build_{char_id}"),
-        char_id.to_string(),
-    ];
+    // 1. Prefer Dorm/Base chibi from isHarryh/Ark-Models (has Relax / Move / Sit / Sleep / Interact!)
+    let short_id = char_id.strip_prefix("char_").unwrap_or(char_id);
+    for host in ARK_MODELS_HOSTS {
+        let base = format!("{host}/{short_id}/build_{char_id}");
+        let skel = fetch_bytes(&client, &format!("{base}.skel")).await;
+        let atlas = fetch_bytes(&client, &format!("{base}.atlas")).await;
+        let png = fetch_bytes(&client, &format!("{base}.png")).await;
+        if let (Some(skel_b), Some(atlas_b), Some(png_b)) = (skel, atlas, png) {
+            std::fs::create_dir_all(&dir).map_err(|e| DeskError::Storage {
+                reason: format!("create cache dir: {e}"),
+            })?;
+            std::fs::write(dir.join(format!("{char_id}.skel")), skel_b).map_err(|e| {
+                DeskError::Storage {
+                    reason: format!("write skel: {e}"),
+                }
+            })?;
+            std::fs::write(dir.join(format!("{char_id}.atlas")), atlas_b).map_err(|e| {
+                DeskError::Storage {
+                    reason: format!("write atlas: {e}"),
+                }
+            })?;
+            std::fs::write(dir.join(format!("{char_id}.png")), png_b).map_err(|e| {
+                DeskError::Storage {
+                    reason: format!("write png: {e}"),
+                }
+            })?;
+            return Ok(dir);
+        }
+    }
+
+    // 2. Fallback to combat skeleton from fexli/ArknightsResource
+    let candidates = [format!("build_{char_id}"), char_id.to_string()];
     let subdirs = ["Front", "Spine", "Back"];
 
     for host in HOSTS {

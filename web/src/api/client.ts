@@ -223,3 +223,49 @@ export async function launchNativeOverlay(operatorId: string): Promise<void> {
     throw new Error(data.message ?? `HTTP ${res.status}`);
   }
 }
+
+export interface PetBehaviorHooks {
+  idle: string;
+  walk: string;
+  keystroke: string;
+  click: string;
+  sleep: string;
+}
+
+export interface PetBehaviorConfig {
+  auto_walk: boolean;
+  walk_speed: number;
+  sleep_after_secs: number;
+  global_sound: boolean;
+  hooks: PetBehaviorHooks;
+}
+
+export const DEFAULT_BEHAVIOR: PetBehaviorConfig = {
+  auto_walk: true,
+  walk_speed: 1.4,
+  sleep_after_secs: 45,
+  global_sound: true,
+  hooks: {
+    idle: "Relax",
+    walk: "Move",
+    keystroke: "Interact",
+    click: "Special",
+    sleep: "Sleep",
+  },
+};
+
+export async function fetchPetBehavior(): Promise<PetBehaviorConfig> {
+  const res = await fetch("/api/pet/behavior");
+  if (!res.ok) return DEFAULT_BEHAVIOR;
+  return (await res.json()) as PetBehaviorConfig;
+}
+
+export async function savePetBehavior(cfg: PetBehaviorConfig): Promise<PetBehaviorConfig> {
+  const res = await fetch("/api/pet/behavior", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(cfg),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as PetBehaviorConfig;
+}

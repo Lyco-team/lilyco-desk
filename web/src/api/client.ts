@@ -197,16 +197,29 @@ export async function fetchArknightsOperators(): Promise<ArknightsOperatorInfo[]
   return (await res.json()) as ArknightsOperatorInfo[];
 }
 
-export async function downloadArknightsOperator(charId: string): Promise<void> {
+export async function searchArknightsOperators(q: string): Promise<ArknightsOperatorInfo[]> {
+  const res = await fetch(`/api/arknights/search?q=${encodeURIComponent(q)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ArknightsOperatorInfo[];
+}
+
+export interface DownloadOperatorResp {
+  ok: boolean;
+  resolved_id: string;
+  name_zh: string;
+}
+
+export async function downloadArknightsOperator(charId: string): Promise<DownloadOperatorResp> {
   const res = await fetch("/api/arknights/download", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ char_id: charId }),
   });
+  const data = (await res.json()) as DownloadOperatorResp & { message?: string };
   if (!res.ok) {
-    const data = (await res.json()) as { message?: string };
     throw new Error(data.message ?? `HTTP ${res.status}`);
   }
+  return data;
 }
 
 export async function launchNativeOverlay(operatorId: string): Promise<void> {

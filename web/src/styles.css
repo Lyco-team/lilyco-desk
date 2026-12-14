@@ -1,50 +1,78 @@
 @import "tailwindcss";
+@import "@lyco-team/lilyco-ui/styles.css";
 
-@keyframes keycap-pop {
-  0% {
-    opacity: 0;
-    transform: translateY(10px) scale(0.88);
+@layer base {
+  body {
+    margin: 0;
+    font-family: "Inter", "PingFang SC", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  20% {
+}
+
+.moji-shell {
+  min-height: 100dvh;
+  background: var(--moji-canvas);
+  color: var(--moji-text);
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+.moji-rail {
+  background: var(--moji-rail);
+  border-right: 1px solid var(--moji-line);
+}
+
+.moji-card {
+  background: var(--moji-inset);
+  border: 1px solid var(--moji-line);
+  border-radius: 16px;
+}
+
+.moji-control {
+  background: var(--moji-control);
+  border: 1px solid var(--moji-line);
+  color: var(--moji-text);
+}
+
+.moji-pill-btn {
+  background: var(--moji-control);
+  color: var(--moji-muted);
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.moji-pill-btn:hover {
+  background: var(--moji-hover);
+  color: var(--moji-text);
+}
+
+.moji-pill-btn[aria-pressed="true"] {
+  background: var(--moji-text);
+  color: var(--moji-rail);
+}
+
+.moji-search-pill {
+  background: var(--moji-control);
+  border: 1px solid var(--moji-line);
+  border-radius: 26px;
+  transition: border-color 150ms ease;
+}
+
+.moji-search-pill:focus-within {
+  border-color: var(--moji-text);
+}
+
+@keyframes panelFadeSlide {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
     opacity: 1;
-    transform: translateY(0) scale(1.04);
+    transform: translateY(0);
   }
-  100% {
-    opacity: 0;
-    transform: translateY(-16px) scale(0.96);
-  }
-}
-
-@keyframes panel-reveal {
-  0% {
-    opacity: 0;
-    transform: translateY(8px) scale(0.99);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes shimmer-load {
-  0% {
-    background-position: -200% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-.animate-keycap {
-  animation: keycap-pop 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-panel {
-  animation: panel-reveal 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.loading-shimmer {
-  background: linear-gradient(90deg, rgba(30, 41, 59, 0.4) 25%, rgba(56, 189, 248, 0.2) 50%, rgba(30, 41, 59, 0.4) 75%);
-  background-size: 200% 100%;
-  animation: shimmer-load 1.4s linear infinite;
+  animation: panelFadeSlide 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

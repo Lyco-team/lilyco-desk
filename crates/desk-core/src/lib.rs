@@ -26,7 +26,7 @@ mod tests {
         assert!(leveled);
         assert!(pet.progress.level >= 2);
         assert!(matches!(pet.mood, PetMood::Typing | PetMood::Excited));
-        assert_eq!(builtin_switch_profiles().len(), 4);
+        assert!(builtin_switch_profiles().len() >= 5);
     }
 
     #[test]

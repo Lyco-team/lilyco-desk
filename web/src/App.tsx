@@ -4,9 +4,12 @@ import {
   ArknightsOperatorInfo,
   ClipEntry,
   ConfigResponse,
+  DEFAULT_BEHAVIOR,
   KeyPhase,
   LocaleKey,
   MonitorSummary,
+  PetBehaviorConfig,
+  PetBehaviorHooks,
   PetState,
   ScreenshotResult,
   SwitchProfile,
@@ -19,10 +22,12 @@ import {
   fetchConfig,
   fetchMonitors,
   fetchPet,
+  fetchPetBehavior,
   launchNativeOverlay,
   pushClipboard,
   runAccelProbe,
   runChsrcMirror,
+  savePetBehavior,
   sendKeystroke,
   syncOsClipboard,
   toggleClipboardPin,
@@ -34,8 +39,8 @@ import {
   DotMatrixLoader,
   ThemeProvider,
 } from "@lyco-team/lilyco-ui/openui";
-import { mechVibesAudio } from "./audio/mechvibesAudio";
-import { SpinePetCanvas } from "./components/SpinePetCanvas";
+import { labelToMechVibesCode, mechVibesAudio } from "./audio/mechvibesAudio";
+import { PetEventSignal, SpinePetCanvas } from "./components/SpinePetCanvas";
 
 type TabId = "pet" | "clipboard" | "screenshot" | "tools";
 type KeyvizStyle = "mechanical" | "elevated" | "flat" | "neon";
@@ -85,7 +90,13 @@ export function App() {
   const [opBusy, setOpBusy] = useState<string | null>(null);
   const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
   const [customSpineFiles, setCustomSpineFiles] = useState<FileList | null>(null);
-  const [pulseCount, setPulseCount] = useState(0);
+  const [behavior, setBehavior] = useState<PetBehaviorConfig>(DEFAULT_BEHAVIOR);
+  const [discoveredAnims, setDiscoveredAnims] = useState<string[]>([]);
+  const [eventSignal, setEventSignal] = useState<PetEventSignal>({
+    kind: "keystroke",
+    nonce: 0,
+  });
+  const [globalHookConnected, setGlobalHookConnected] = useState(false);
 
   // MechVibes++ & Keyviz 1:1 settings
   const [switchId, setSwitchId] = useState("cherrymx-blue-pbt");
@@ -150,10 +161,10 @@ export function App() {
       const profile = isMouse ? mouseProfile : activeSwitch;
       if (profile) {
         mechVibesAudio.volume = volume / 100;
-        mechVibesAudio.play(profile, phase, isMouse ? "1" : String((label.charCodeAt(0) % 45) + 1));
+        mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
       }
       if (phase === "down") {
-        setPulseCount((c) => c + 1);
+        setEventSignal({ kind: "keystroke", nonce: Date.now() + Math.random() });
         if (!shortcutsOnly || isShortcut) {
           setKeycaps((prev) => {
             const last = prev[prev.length - 1];
@@ -191,13 +202,11 @@ export function App() {
     };
 
     const onDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.repeat) return;
       const { label, isShortcut } = formatCombo(e);
       triggerInputEvent(label, "down", isShortcut, false);
     };
     const onUp = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const { label, isShortcut } = formatCombo(e);
       triggerInputEvent(label, "up", isShortcut, false);
     };
@@ -262,14 +271,115 @@ export function App() {
 
   useEffect(() => {
     void reloadOperators();
+    fetchPetBehavior()
+      .then((b) => setBehavior(b))
+      .catch(() => {});
   }, [reloadOperators]);
+
+  // Global OS Input Hook WebSocket (fires even when Amiya/browser is NOT focused!)
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let retryTimer = 0;
+
+    const connect = () => {
+      if (closed) return;
+      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${window.location.host}/api/ws/events`);
+      ws.onopen = () => setGlobalHookConnected(true);
+      ws.onclose = () => {
+        setGlobalHookConnected(false);
+        if (!closed) retryTimer = window.setTimeout(connect, 2000);
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as {
+            type?: string;
+            kind?: string;
+            label?: string;
+            pet?: PetState | null;
+            behavior?: PetBehaviorConfig;
+          };
+          if (msg.type === "behavior_updated" && msg.behavior) {
+            setBehavior(msg.behavior);
+            return;
+          }
+          if (msg.type === "global_input" && msg.kind) {
+            if (msg.pet) setPet(msg.pet);
+            const isMouse = msg.kind.startsWith("mouse_");
+            const phase: KeyPhase = msg.kind.endsWith("_up") ? "up" : "down";
+            const label = (msg.label ?? "KEY").replace(/^Key/, "");
+
+            // Play global MechVibes++ sound (overlay plays when active; dashboard skips if overlay owns audio)
+            const overlayAlive =
+              Number(localStorage.getItem("lilyco_overlay_hb") ?? "0") > Date.now() - 4000;
+            const shouldPlayAudio =
+              behavior.global_sound &&
+              (!isMouse || mouseSfxEnabled) &&
+              (isOverlayMode || !overlayAlive);
+            if (shouldPlayAudio) {
+              const profile = isMouse ? mouseProfile : activeSwitch;
+              if (profile) {
+                mechVibesAudio.volume = volume / 100;
+                mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
+              }
+            }
+            if (phase === "down") {
+              setEventSignal({ kind: "keystroke", nonce: Date.now() + Math.random() });
+              setKeycaps((prev) => {
+                const last = prev[prev.length - 1];
+                if (last && last.label === label) {
+                  return [...prev.slice(0, -1), { ...last, count: last.count + 1 }];
+                }
+                const id = Date.now() + Math.random();
+                setTimeout(() => {
+                  setKeycaps((cur) => cur.filter((k) => k.id !== id));
+                }, 1400);
+                return [...prev.slice(-4), { id, label, count: 1 }];
+              });
+            }
+          }
+        } catch {
+          /* ignore malformed event */
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      window.clearTimeout(retryTimer);
+      ws?.close();
+    };
+  }, [activeSwitch, mouseProfile, volume, mouseSfxEnabled, behavior.global_sound]);
+
+  const updateBehavior = async (next: PetBehaviorConfig) => {
+    setBehavior(next);
+    try {
+      const saved = await savePetBehavior(next);
+      setBehavior(saved);
+    } catch {
+      /* keep local optimistic state */
+    }
+  };
+
+  const updateHook = (key: keyof PetBehaviorHooks, anim: string) => {
+    void updateBehavior({
+      ...behavior,
+      hooks: { ...behavior.hooks, [key]: anim },
+    });
+  };
 
   useEffect(() => {
     if (!isOverlayMode) return;
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
     document.body.style.overflow = "hidden";
+    const beat = () => localStorage.setItem("lilyco_overlay_hb", String(Date.now()));
+    beat();
+    const hb = window.setInterval(beat, 2000);
     return () => {
+      window.clearInterval(hb);
       document.documentElement.style.background = "";
       document.body.style.background = "";
       document.body.style.overflow = "";
@@ -330,7 +440,7 @@ export function App() {
         }}
         onClick={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
-          setPulseCount((c) => c + 1);
+          setEventSignal({ kind: "click", nonce: Date.now() + Math.random() });
         }}
       >
         {/* Hover mini control bar */}
@@ -384,9 +494,11 @@ export function App() {
 
         <SpinePetCanvas
           arknightsId={activeOperator}
-          pulseCount={pulseCount}
+          behavior={behavior}
+          eventSignal={eventSignal}
           customFiles={null}
           transparent
+          onWalkStep={(dx) => ipc?.postMessage(`move:${dx},0`)}
         />
       </div>
     );
@@ -506,9 +618,148 @@ export function App() {
 
               <SpinePetCanvas
                 arknightsId={activeOperator}
-                pulseCount={pulseCount}
+                behavior={behavior}
+                eventSignal={eventSignal}
                 customFiles={customSpineFiles}
+                onAnimationsDiscovered={setDiscoveredAnims}
               />
+
+              {/* Live2DViewerEX-Style Behavior & Animation Hook Studio */}
+              <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/90 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-black text-amber-300">
+                    {isEn
+                      ? "Live2DViewerEX Behavior & Animation Hooks"
+                      : "🎭 Live2DViewerEX 行为与动作 Hook 定制"}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-bold ${
+                      globalHookConnected
+                        ? "bg-emerald-500/20 text-emerald-300"
+                        : "bg-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {globalHookConnected ? "● 全局键鼠 Hook 已连接" : "○ 等待全局 Hook"}
+                  </span>
+                </div>
+
+                {/* Clickable animation preview chips discovered from .skel */}
+                {discoveredAnims.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-slate-400">
+                      {isEn ? "Click any skeleton animation to preview:" : "点击任意骨骼动作立即预览："}
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {discoveredAnims.map((anim) => (
+                        <button
+                          key={anim}
+                          type="button"
+                          onClick={() =>
+                            setEventSignal({
+                              kind: "preview",
+                              anim,
+                              nonce: Date.now() + Math.random(),
+                            })
+                          }
+                          className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-sky-200 hover:border-sky-400"
+                        >
+                          ▶ {anim}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Autonomous behavior toggles */}
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <label className="flex items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-2 text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={behavior.auto_walk}
+                      onChange={(e) =>
+                        void updateBehavior({ ...behavior, auto_walk: e.target.checked })
+                      }
+                    />
+                    <span>{isEn ? "Auto Patrol Walk" : "自主巡逻行走"}</span>
+                  </label>
+                  <label className="flex items-center gap-2 rounded-lg bg-slate-900 px-2.5 py-2 text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={behavior.global_sound}
+                      onChange={(e) =>
+                        void updateBehavior({ ...behavior, global_sound: e.target.checked })
+                      }
+                    />
+                    <span>{isEn ? "Global Key Sound" : "后台全局按键音"}</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300">
+                    <span>{isEn ? "Walk Speed" : "行走速度"}</span>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={3.0}
+                      step={0.1}
+                      value={behavior.walk_speed}
+                      onChange={(e) =>
+                        void updateBehavior({ ...behavior, walk_speed: Number(e.target.value) })
+                      }
+                      className="w-20"
+                    />
+                    <span className="font-mono text-sky-300">{behavior.walk_speed.toFixed(1)}×</span>
+                  </label>
+                  <label className="flex items-center justify-between gap-2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300">
+                    <span>{isEn ? "Sleep(s)" : "久置睡眠"}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={600}
+                      value={behavior.sleep_after_secs}
+                      onChange={(e) =>
+                        void updateBehavior({
+                          ...behavior,
+                          sleep_after_secs: Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-14 rounded bg-slate-950 px-1.5 py-0.5 text-right font-mono text-amber-300"
+                    />
+                    <span>s</span>
+                  </label>
+                </div>
+
+                {/* Event Hook bindings */}
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
+                  {(
+                    [
+                      ["idle", isEn ? "Idle" : "待机"],
+                      ["walk", isEn ? "Walk" : "行走"],
+                      ["keystroke", isEn ? "Key" : "敲键"],
+                      ["click", isEn ? "Click" : "摸头"],
+                      ["sleep", isEn ? "Sleep" : "睡觉"],
+                    ] as Array<[keyof PetBehaviorHooks, string]>
+                  ).map(([hookKey, label]) => (
+                    <label key={hookKey} className="flex flex-col gap-1 text-[10px] text-slate-400">
+                      <span>{label} Hook</span>
+                      <select
+                        value={behavior.hooks[hookKey]}
+                        onChange={(e) => updateHook(hookKey, e.target.value)}
+                        className="rounded-md border border-slate-700 bg-slate-900 px-1.5 py-1 font-mono text-[11px] text-white"
+                      >
+                        {(discoveredAnims.length > 0
+                          ? discoveredAnims
+                          : ["Relax", "Move", "Sit", "Sleep", "Interact", "Special"]
+                        ).map((anim) => (
+                          <option key={anim} value={anim}>
+                            {anim}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
 
               {/* Arknights Operator Picker + Any-ID Downloader */}
               <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/90 p-3">

@@ -1,5 +1,5 @@
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::{LogicalPosition, LogicalSize, PhysicalPosition},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
     window::WindowBuilder,
@@ -21,6 +21,7 @@ enum UserEvent {
     DragWindow,
     CloseWindow,
     ToggleAlwaysOnTop,
+    MoveDelta(i32, i32),
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -67,17 +68,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let builder = WebViewBuilder::new()
         .with_transparent(true)
         .with_url(&url)
-        .with_ipc_handler(move |req| match req.body().as_str() {
-            "drag" => {
+        .with_ipc_handler(move |req| {
+            let body = req.body().as_str();
+            if body == "drag" {
                 let _ = proxy.send_event(UserEvent::DragWindow);
-            }
-            "close" => {
+            } else if body == "close" {
                 let _ = proxy.send_event(UserEvent::CloseWindow);
-            }
-            "toggle-top" => {
+            } else if body == "toggle-top" {
                 let _ = proxy.send_event(UserEvent::ToggleAlwaysOnTop);
+            } else if let Some(rest) = body.strip_prefix("move:") {
+                let mut parts = rest.split(',');
+                if let (Some(dx), Some(dy)) = (
+                    parts.next().and_then(|s| s.parse::<i32>().ok()),
+                    parts.next().and_then(|s| s.parse::<i32>().ok()),
+                ) {
+                    let _ = proxy.send_event(UserEvent::MoveDelta(dx, dy));
+                }
             }
-            _ => {}
         });
 
     #[cfg(target_os = "linux")]
@@ -109,6 +116,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_always_on_top(always_on_top);
                 #[cfg(target_os = "linux")]
                 window.gtk_window().set_keep_above(always_on_top);
+            }
+            Event::UserEvent(UserEvent::MoveDelta(dx, dy)) => {
+                if let Ok(pos) = window.outer_position() {
+                    let max_x = window
+                        .current_monitor()
+                        .map(|m| m.size().width as i32 - 340)
+                        .unwrap_or(1400)
+                        .max(0);
+                    let next_x = (pos.x + dx).clamp(0, max_x);
+                    let next_y = (pos.y + dy).max(0);
+                    window.set_outer_position(PhysicalPosition::new(next_x, next_y));
+                }
             }
             _ => {}
         }

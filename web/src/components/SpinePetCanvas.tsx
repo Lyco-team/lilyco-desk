@@ -10,12 +10,22 @@ import {
   TextureAtlas,
 } from "@esotericsoftware/spine-canvas";
 import React, { useEffect, useRef, useState } from "react";
+import { DEFAULT_BEHAVIOR, PetBehaviorConfig } from "../api/client";
+
+export interface PetEventSignal {
+  kind: "keystroke" | "click" | "preview";
+  anim?: string;
+  nonce: number;
+}
 
 interface SpinePetCanvasProps {
   arknightsId: string;
-  pulseCount: number;
+  behavior?: PetBehaviorConfig;
+  eventSignal: PetEventSignal;
   customFiles: FileList | null;
   transparent?: boolean;
+  onAnimationsDiscovered?: (anims: string[]) => void;
+  onWalkStep?: (dx: number, facing: 1 | -1) => void;
   onStatusChange?: (s: string) => void;
 }
 
@@ -29,25 +39,55 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function pickAnim(available: string[], preferred: string, fallbackRegex: RegExp): string {
+  if (available.length === 0) return preferred;
+  const exact = available.find((a) => a.toLowerCase() === preferred.toLowerCase());
+  if (exact) return exact;
+  const byRegex = available.find((a) => fallbackRegex.test(a));
+  return byRegex ?? available[0];
+}
+
 export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
   arknightsId,
-  pulseCount,
+  behavior = DEFAULT_BEHAVIOR,
+  eventSignal,
   customFiles,
   transparent = false,
+  onAnimationsDiscovered,
+  onWalkStep,
   onStatusChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pulseRef = useRef(0);
+  const behaviorRef = useRef<PetBehaviorConfig>(behavior);
+  const onWalkStepRef = useRef(onWalkStep);
+  const onAnimsRef = useRef(onAnimationsDiscovered);
+  const onStatusRef = useRef(onStatusChange);
+
+  behaviorRef.current = behavior;
+  onWalkStepRef.current = onWalkStep;
+  onAnimsRef.current = onAnimationsDiscovered;
+  onStatusRef.current = onStatusChange;
+
+  // Live reactive state refs (no effect teardown on every keystroke!)
+  const reactionRef = useRef<{ kind: "keystroke" | "click" | "preview"; anim?: string; until: number }>({
+    kind: "keystroke",
+    until: 0,
+  });
+  const lastActivityRef = useRef<number>(performance.now());
   const [status, setStatus] = useState("Loading Arknights Spine 3.8...");
 
-  const updateStatus = (s: string) => {
-    setStatus(s);
-    onStatusChange?.(s);
-  };
-
   useEffect(() => {
-    if (pulseCount > 0) pulseRef.current = 18;
-  }, [pulseCount]);
+    if (eventSignal.nonce === 0) return;
+    const now = performance.now();
+    lastActivityRef.current = now;
+    const durationMs =
+      eventSignal.kind === "preview" ? 2400 : eventSignal.kind === "click" ? 1400 : 750;
+    reactionRef.current = {
+      kind: eventSignal.kind,
+      anim: eventSignal.anim,
+      until: now + durationMs,
+    };
+  }, [eventSignal]);
 
   useEffect(() => {
     let cancelled = false;
@@ -58,17 +98,28 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let state: any = null;
     let runtime: "4.2" | "3.8" = "3.8";
-    let scale = 0.56;
-    let idleAnim = "Relax";
-    let reactAnim = "Interact";
+    let scale = transparent ? 0.62 : 0.56;
+    let availableAnims: string[] = [];
     let currentAnim = "";
+
+    // Autonomous walk/patrol state machine
+    let mode: "idle" | "walk" | "sleep" | "react" = "idle";
+    let modeSwitchAt = performance.now() + 4500;
+    let facing: 1 | -1 = 1;
+    let walkOffsetX = 0;
+    let walkAccum = 0;
+
+    const updateStatus = (s: string) => {
+      if (!cancelled) {
+        setStatus(s);
+        onStatusRef.current?.(s);
+      }
+    };
 
     const loadArknights = async (charId: string) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const s38 = (window as unknown as { spine?: any }).spine;
-      if (!s38) {
-        throw new Error("spine-canvas-3.8.js runtime not loaded");
-      }
+      if (!s38) throw new Error("spine-canvas-3.8.js runtime not loaded");
       const base = `/api/arknights/assets/${encodeURIComponent(charId)}/${encodeURIComponent(charId)}`;
       const [skelRes, atlasRes, img] = await Promise.all([
         fetch(`${base}.skel`),
@@ -84,28 +135,21 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       const skData = new s38.SkeletonBinary(
         new s38.AtlasAttachmentLoader(atlas)
       ).readSkeletonData(buf);
-      const anims: string[] = skData.animations.map((a: { name: string }) => a.name);
-      idleAnim =
-        anims.find((a) => /^relax$/i.test(a)) ??
-        anims.find((a) => /^idle$/i.test(a)) ??
-        anims.find((a) => /relax|idle/i.test(a)) ??
-        anims[0] ??
-        "Idle";
-      reactAnim =
-        anims.find((a) => /^interact$/i.test(a)) ??
-        anims.find((a) => /^attack$/i.test(a)) ??
-        anims.find((a) => /interact|attack|skill|special/i.test(a)) ??
-        idleAnim;
+      availableAnims = skData.animations.map((a: { name: string }) => a.name);
+      onAnimsRef.current?.(availableAnims);
+
       skeleton = new s38.Skeleton(skData);
       skeleton.setToSetupPose();
       const sd = new s38.AnimationStateData(skData);
-      sd.defaultMix = 0.14;
+      sd.defaultMix = 0.16;
       state = new s38.AnimationState(sd);
-      state.setAnimation(0, idleAnim, true);
-      currentAnim = idleAnim;
+
+      const initAnim = pickAnim(availableAnims, behaviorRef.current.hooks.idle, /relax|idle/i);
+      state.setAnimation(0, initAnim, true);
+      currentAnim = initAnim;
       runtime = "3.8";
       scale = transparent ? 0.62 : 0.56;
-      updateStatus(`Arknights Spine 3.8 · ${charId} (${idleAnim} / ${reactAnim})`);
+      updateStatus(`Arknights Spine 3.8 · ${charId} (${availableAnims.length} 动作)`);
     };
 
     const loadCustom = async (files: FileList) => {
@@ -118,7 +162,6 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       const atlasText = await atlasFile.text();
       const url = URL.createObjectURL(pngFile);
       const img = await loadImage(url).finally(() => URL.revokeObjectURL(url));
-
       const isSkel = /\.skel(\.bytes)?$/i.test(skelOrJson.name);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const s38 = (window as unknown as { spine?: any }).spine;
@@ -129,16 +172,15 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         const skData = new s38.SkeletonBinary(
           new s38.AtlasAttachmentLoader(atlas)
         ).readSkeletonData(buf);
-        const anims: string[] = skData.animations.map((a: { name: string }) => a.name);
-        idleAnim = anims.find((a) => /relax|idle/i.test(a)) ?? anims[0] ?? "Idle";
-        reactAnim = anims.find((a) => /interact|attack|skill/i.test(a)) ?? idleAnim;
+        availableAnims = skData.animations.map((a: { name: string }) => a.name);
+        onAnimsRef.current?.(availableAnims);
         skeleton = new s38.Skeleton(skData);
         skeleton.setToSetupPose();
         const sd = new s38.AnimationStateData(skData);
-        sd.defaultMix = 0.12;
+        sd.defaultMix = 0.14;
         state = new s38.AnimationState(sd);
-        state.setAnimation(0, idleAnim, true);
-        currentAnim = idleAnim;
+        currentAnim = pickAnim(availableAnims, behaviorRef.current.hooks.idle, /relax|idle/i);
+        state.setAnimation(0, currentAnim, true);
         runtime = "3.8";
         scale = 0.56;
         updateStatus(`Spine 3.8 Mod · ${skelOrJson.name}`);
@@ -149,16 +191,15 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         const skData = new SkeletonJson(new AtlasAttachmentLoader(atlas)).readSkeletonData(
           jsonObj as string
         );
-        const anims = skData.animations.map((a) => a.name);
-        idleAnim = anims.find((a) => /idle/i.test(a)) ?? anims[0] ?? "idle";
-        reactAnim = anims.find((a) => /attack|shoot/i.test(a)) ?? idleAnim;
+        availableAnims = skData.animations.map((a) => a.name);
+        onAnimsRef.current?.(availableAnims);
         skeleton = new Skeleton(skData);
         skeleton.setToSetupPose();
         const sd = new AnimationStateData(skData);
-        sd.defaultMix = 0.12;
+        sd.defaultMix = 0.14;
         state = new AnimationState(sd);
-        state.setAnimation(0, idleAnim, true);
-        currentAnim = idleAnim;
+        currentAnim = pickAnim(availableAnims, behaviorRef.current.hooks.idle, /idle/i);
+        state.setAnimation(0, currentAnim, true);
         runtime = "4.2";
         scale = 0.36;
         updateStatus(`Spine 4.2 Mod · ${skelOrJson.name}`);
@@ -173,7 +214,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
           await loadArknights(arknightsId);
         }
       } catch (e) {
-        if (!cancelled) updateStatus(`Spine Error: ${String(e)}`);
+        updateStatus(`Spine Error: ${String(e)}`);
         return;
       }
 
@@ -195,8 +236,75 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
 
-        const targetAnim = pulseRef.current > 0 ? reactAnim : idleAnim;
-        if (pulseRef.current > 0) pulseRef.current -= 1;
+        const cfg = behaviorRef.current;
+        let targetAnim = pickAnim(availableAnims, cfg.hooks.idle, /relax|idle/i);
+
+        // 1. Reaction Hook (highest priority: preview / click / global keystroke)
+        if (now < reactionRef.current.until) {
+          mode = "react";
+          if (reactionRef.current.kind === "preview" && reactionRef.current.anim) {
+            targetAnim = pickAnim(availableAnims, reactionRef.current.anim, /interact|relax|idle/i);
+          } else if (reactionRef.current.kind === "click") {
+            targetAnim = pickAnim(
+              availableAnims,
+              cfg.hooks.click,
+              /special|interact|skill|attack/i
+            );
+          } else {
+            targetAnim = pickAnim(
+              availableAnims,
+              cfg.hooks.keystroke,
+              /interact|attack|special|skill/i
+            );
+          }
+        } else if (
+          cfg.sleep_after_secs > 0 &&
+          now - lastActivityRef.current > cfg.sleep_after_secs * 1000
+        ) {
+          // 2. Sleep Hook after idle timeout
+          mode = "sleep";
+          targetAnim = pickAnim(availableAnims, cfg.hooks.sleep, /sleep|sit|relax|idle/i);
+        } else {
+          // 3. Autonomous Patrol Walk <-> Idle (Live2DViewerEX style)
+          if (mode === "react" || mode === "sleep") {
+            mode = "idle";
+            modeSwitchAt = now + 3500;
+          }
+          if (cfg.auto_walk && now >= modeSwitchAt) {
+            if (mode === "idle") {
+              mode = "walk";
+              facing = Math.random() > 0.5 ? 1 : -1;
+              modeSwitchAt = now + 3200 + Math.random() * 2800;
+            } else {
+              mode = "idle";
+              modeSwitchAt = now + 4000 + Math.random() * 4000;
+            }
+          } else if (!cfg.auto_walk && mode === "walk") {
+            mode = "idle";
+          }
+
+          if (mode === "walk") {
+            targetAnim = pickAnim(availableAnims, cfg.hooks.walk, /move|walk|run/i);
+            const speedPx = Math.max(0.4, cfg.walk_speed) * 48 * dt;
+            if (transparent && onWalkStepRef.current) {
+              walkAccum += facing * speedPx;
+              if (Math.abs(walkAccum) >= 2) {
+                const step = Math.trunc(walkAccum);
+                walkAccum -= step;
+                onWalkStepRef.current(step, facing);
+              }
+            } else {
+              walkOffsetX += facing * speedPx;
+              if (walkOffsetX > 72) {
+                walkOffsetX = 72;
+                facing = -1;
+              } else if (walkOffsetX < -72) {
+                walkOffsetX = -72;
+                facing = 1;
+              }
+            }
+          }
+        }
 
         if (targetAnim !== currentAnim && state) {
           state.setAnimation(0, targetAnim, true);
@@ -210,7 +318,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
           state.apply(skeleton);
           skeleton.x = 0;
           skeleton.y = 0;
-          skeleton.scaleX = scale;
+          skeleton.scaleX = scale * facing;
           skeleton.scaleY = scale;
           if (runtime === "4.2") {
             skeleton.updateWorldTransform(Physics.update);
@@ -219,7 +327,10 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
           }
 
           ctx.save();
-          ctx.translate(canvas.width / 2, canvas.height - (transparent ? 36 : 26));
+          ctx.translate(
+            canvas.width / 2 + (transparent ? 0 : walkOffsetX),
+            canvas.height - (transparent ? 34 : 26)
+          );
           ctx.scale(1, -1);
           if (runtime === "4.2") {
             renderer42.draw(skeleton);

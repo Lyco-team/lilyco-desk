@@ -95,6 +95,33 @@ pub struct SecretsStatus {
     pub gguf_path: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AmbientContext {
+    pub local_time: String,
+    pub hour: u32,
+    pub is_late_night: bool,
+    pub active_app: String,
+    pub inferred_activity: String,
+    pub keystrokes: u64,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AmbientCheckRequest {
+    pub operator_id: Option<String>,
+    pub operator_name: Option<String>,
+    pub trigger: Option<String>, // "timer" | "typing_burst" | "click" | "manual"
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AmbientCheckResponse {
+    pub context: AmbientContext,
+    pub voice_key: String,
+    pub voice_line: String,
+    pub bubble_text: String,
+    pub used_minicpm: bool,
+}
+
 #[derive(Clone)]
 pub struct BrainStore {
     conn: Arc<Mutex<Connection>>,
@@ -391,7 +418,7 @@ pub fn default_gguf_path() -> std::path::PathBuf {
     std::path::PathBuf::from("local_models/MiniCPM4-0.5B-Q4_K_M.gguf")
 }
 
-/// Download OpenBMB MiniCPM4-0.5B Q4_K_M GGUF (~380 MB) from HF-Mirror / HuggingFace
+/// Download official OpenBMB MiniCPM4-0.5B QAT-Int4 GGUF (~253 MB) from HF-Mirror / HuggingFace
 /// into gitignored `local_models/`.
 pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
     let dest = default_gguf_path();
@@ -399,8 +426,8 @@ pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
         return Ok(dest);
     }
     let urls = [
-        "https://hf-mirror.com/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
-        "https://huggingface.co/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
+        "https://hf-mirror.com/openbmb/MiniCPM4-0.5B-QAT-Int4-GGUF/resolve/main/MiniCPM4-0.5B-QAT-Int4_gptq_aware_q4_0.gguf",
+        "https://huggingface.co/openbmb/MiniCPM4-0.5B-QAT-Int4-GGUF/resolve/main/MiniCPM4-0.5B-QAT-Int4_gptq_aware_q4_0.gguf",
     ];
     let client = reqwest::Client::builder()
         .user_agent("LilycoDesk-MiniCPM/1.0")
@@ -436,21 +463,245 @@ pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
 }
 
 fn find_binary(name: &str) -> Option<String> {
-    if let Some(home) = std::env::var_os("HOME") {
-        let local = Path::new(&home).join(".local/bin").join(name);
-        if local.is_file() {
-            return Some(local.to_string_lossy().to_string());
+    let names: Vec<String> = if cfg!(target_os = "windows") && !name.ends_with(".exe") {
+        vec![format!("{name}.exe"), name.to_string()]
+    } else {
+        vec![name.to_string()]
+    };
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home_dir) = home {
+        for n in &names {
+            let local = Path::new(&home_dir).join(".local").join("bin").join(n);
+            if local.is_file() {
+                return Some(local.to_string_lossy().to_string());
+            }
         }
     }
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
-            let cand = dir.join(name);
-            if cand.is_file() {
-                return Some(cand.to_string_lossy().to_string());
+            for n in &names {
+                let cand = dir.join(n);
+                if cand.is_file() {
+                    return Some(cand.to_string_lossy().to_string());
+                }
             }
         }
     }
     None
+}
+
+/// Cross-platform launcher for Quark Cloud Drive login (prefers ego-browser, falls back to system browser).
+pub fn open_kuake_login_browser() -> Result<String, DeskError> {
+    let url = "https://pan.quark.cn/";
+    for browser in ["ego-browser", "ego-lite"] {
+        if let Some(bin) = find_binary(browser) {
+            if std::process::Command::new(&bin).arg(url).spawn().is_ok() {
+                return Ok(format!("已通过 {browser} 打开夸克网盘登录页"));
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    let opened = std::process::Command::new("xdg-open").arg(url).spawn().is_ok();
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open").arg(url).spawn().is_ok();
+    #[cfg(target_os = "windows")]
+    let opened = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn()
+        .is_ok();
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    let opened = false;
+
+    if opened {
+        Ok("已调用系统浏览器打开夸克网盘登录页，登录后可复制 Cookie 粘贴至凭证框".to_string())
+    } else {
+        Err(DeskError::SidecarUnavailable {
+            tool: "browser".to_string(),
+            hint: format!("请手动在浏览器访问 {url}"),
+        })
+    }
+}
+
+async fn detect_active_window_name() -> String {
+    #[cfg(target_os = "linux")]
+    {
+        for (bin, args) in [
+            ("kdotool", vec!["getactivewindow", "getwindowname"]),
+            ("xdotool", vec!["getactivewindow", "getwindowname"]),
+        ] {
+            if let Some(path) = find_binary(bin) {
+                if let Ok(out) = Command::new(path).args(&args).output().await {
+                    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if !s.is_empty() {
+                        return s.chars().take(60).collect();
+                    }
+                }
+            }
+        }
+        "Desktop Workspace".to_string()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(out) = Command::new("osascript")
+            .args([
+                "-e",
+                "tell application \"System Events\" to get name of first application process whose frontmost is true",
+            ])
+            .output()
+            .await
+        {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !s.is_empty() {
+                return s;
+            }
+        }
+        "macOS Desktop".to_string()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "Windows Desktop".to_string()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        "Mobile Workspace".to_string()
+    }
+}
+
+pub async fn detect_ambient_context(keystrokes: u64) -> AmbientContext {
+    // Use local clock (compatible with ltime / system TZ)
+    let (local_time, hour) = match Command::new("date").arg("+%H:%M").output().await {
+        Ok(out) => {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let h = s
+                .split(':')
+                .next()
+                .and_then(|x| x.parse::<u32>().ok())
+                .unwrap_or(12);
+            (if s.is_empty() { "12:00".to_string() } else { s }, h)
+        }
+        Err(_) => ("12:00".to_string(), 12),
+    };
+    let is_late_night = !(6..23).contains(&hour);
+    let active_app = detect_active_window_name().await;
+    let low = active_app.to_lowercase();
+    let inferred_activity = if is_late_night {
+        "深夜仍在电脑前工作"
+    } else if low.contains("code")
+        || low.contains("zed")
+        || low.contains("vim")
+        || low.contains("terminal")
+        || low.contains("konsole")
+        || low.contains("cursor")
+        || keystrokes > 80
+    {
+        "正在专注写代码 / 高频打字"
+    } else if low.contains("chrome") || low.contains("firefox") || low.contains("ego") {
+        "正在浏览资料与网页"
+    } else {
+        "桌面日常办公中"
+    }
+    .to_string();
+
+    AmbientContext {
+        local_time,
+        hour,
+        is_late_night,
+        active_app,
+        inferred_activity,
+        keystrokes,
+    }
+}
+
+fn voice_line_for_key(voice_key: &str, op_name: &str) -> String {
+    match voice_key {
+        "rest_late_night" => format!(
+            "博士，已经很晚啦。工作虽然重要，但身体才是罗德岛最宝贵的财富，{op_name}陪您早点休息吧。"
+        ),
+        "coding_encourage" => format!(
+            "博士专注敲代码的样子真可靠呢！{op_name}会一直在桌角陪着您的，加油！"
+        ),
+        "break_reminder" => {
+            "博士已经连续输入很久啦，稍微站起来活动一下肩膀、喝口温水吧？".to_string()
+        }
+        "tap_interact" => format!(
+            "嗯？博士有什么吩咐吗？{op_name}随时待命哦！"
+        ),
+        _ => format!("欢迎回来，博士！今天也要和{op_name}一起加油呢。"),
+    }
+}
+
+/// Event-driven companion check: MiniCPM chooses both the Arknights voice line category
+/// and a personalized speech bubble based on local time, active window, and typing activity.
+pub async fn run_ambient_companion(
+    keystrokes: u64,
+    req: &AmbientCheckRequest,
+) -> AmbientCheckResponse {
+    let ctx = detect_ambient_context(keystrokes).await;
+    let op_name = req
+        .operator_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("阿米娅");
+    let trigger = req.trigger.as_deref().unwrap_or("timer");
+
+    let default_voice_key = if trigger == "click" {
+        "tap_interact"
+    } else if ctx.is_late_night {
+        "rest_late_night"
+    } else if ctx.keystrokes >= 300 && trigger == "typing_burst" {
+        "break_reminder"
+    } else if ctx.inferred_activity.contains("写代码") {
+        "coding_encourage"
+    } else {
+        "greeting"
+    };
+
+    let endpoint = std::env::var("MINICPM_API_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string());
+    let model = std::env::var("MINICPM_MODEL")
+        .unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
+
+    let prompt = format!(
+        "当前时间 {}，活跃应用「{}」，推测状态「{}」，今日敲键 {} 次，触发来源 {}。\
+        请你扮演明日方舟干员「{}」，从 [rest_late_night, coding_encourage, break_reminder, tap_interact, greeting] 中选一个最贴合此刻的标签，并用一句话关心博士。\
+        严格按格式输出：标签|台词（不超过40字）",
+        ctx.local_time, ctx.active_app, ctx.inferred_activity, ctx.keystrokes, trigger, op_name
+    );
+
+    if let Some(raw) = call_minicpm(&endpoint, &model, &prompt, "桌面伴侣主动关怀事件").await {
+        let mut parts = raw.splitn(2, '|');
+        let first = parts.next().unwrap_or("").trim();
+        let second = parts.next().map(str::trim).unwrap_or("");
+        let valid_keys = [
+            "rest_late_night",
+            "coding_encourage",
+            "break_reminder",
+            "tap_interact",
+            "greeting",
+        ];
+        let (chosen_key, bubble) = if valid_keys.contains(&first) && !second.is_empty() {
+            (first.to_string(), second.to_string())
+        } else {
+            (default_voice_key.to_string(), raw)
+        };
+        let voice_line = voice_line_for_key(&chosen_key, op_name);
+        return AmbientCheckResponse {
+            context: ctx,
+            voice_key: chosen_key,
+            voice_line,
+            bubble_text: bubble,
+            used_minicpm: true,
+        };
+    }
+
+    let line = voice_line_for_key(default_voice_key, op_name);
+    AmbientCheckResponse {
+        context: ctx,
+        voice_key: default_voice_key.to_string(),
+        voice_line: line.clone(),
+        bubble_text: line,
+        used_minicpm: false,
+    }
 }
 
 pub fn discover_ecosystem_tools() -> Vec<EcosystemTool> {

@@ -419,3 +419,42 @@ export async function launchEmbeddedLlama(): Promise<void> {
     throw new Error(data.message ?? `HTTP ${res.status}`);
   }
 }
+
+export interface AmbientContext {
+  local_time: string;
+  hour: number;
+  is_late_night: boolean;
+  active_app: string;
+  inferred_activity: string;
+  keystrokes: number;
+}
+
+export interface AmbientCheckResponse {
+  context: AmbientContext;
+  voice_key: string;
+  voice_line: string;
+  bubble_text: string;
+  used_minicpm: boolean;
+}
+
+export async function triggerAmbientCompanion(payload: {
+  operator_id?: string;
+  operator_name?: string;
+  trigger?: string;
+}): Promise<AmbientCheckResponse> {
+  const res = await fetch("/api/brain/ambient", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as AmbientCheckResponse;
+}
+
+export async function openKuakeLogin(): Promise<void> {
+  const res = await fetch("/api/tools/kuake/login", { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}

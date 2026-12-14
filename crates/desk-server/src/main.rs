@@ -22,9 +22,10 @@ use desk_tools::{
     },
     brain::{
         check_minicpm_online, default_gguf_path, discover_ecosystem_tools, download_minicpm_gguf,
-        run_brain_agent, BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule,
-        BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest, EcosystemTool,
-        SaveSecretsRequest, SecretsStatus,
+        open_kuake_login_browser, run_ambient_companion, run_brain_agent, AmbientCheckRequest,
+        AmbientCheckResponse, AmbientContext, BrainChatRequest, BrainChatResponse, BrainMemory,
+        BrainSchedule, BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest,
+        EcosystemTool, SaveSecretsRequest, SecretsStatus,
     },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
@@ -192,7 +193,9 @@ struct OkResponse {
         get_brain_secrets_status,
         post_brain_secrets,
         post_brain_llm_download,
-        post_brain_llm_launch
+        post_brain_llm_launch,
+        post_brain_ambient,
+        post_kuake_login
     ),
     components(schemas(
         DeskConfig,
@@ -232,6 +235,9 @@ struct OkResponse {
         CreateScheduleRequest,
         SaveSecretsRequest,
         SecretsStatus,
+        AmbientContext,
+        AmbientCheckRequest,
+        AmbientCheckResponse,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -894,6 +900,35 @@ async fn post_brain_schedule_toggle(
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/brain/ambient",
+    request_body = AmbientCheckRequest,
+    responses((status = 200, body = AmbientCheckResponse))
+)]
+async fn post_brain_ambient(
+    State(state): State<AppState>,
+    Json(req): Json<AmbientCheckRequest>,
+) -> impl IntoResponse {
+    let keystrokes = match state.pet.lock() {
+        Ok(g) => g.keystrokes,
+        Err(e) => e.into_inner().keystrokes,
+    };
+    Json(run_ambient_companion(keystrokes, &req).await)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tools/kuake/login",
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_kuake_login() -> impl IntoResponse {
+    match open_kuake_login_browser() {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(get_openapi))
@@ -924,6 +959,8 @@ fn build_router(state: AppState) -> Router {
         .route("/api/brain/secrets", post(post_brain_secrets))
         .route("/api/brain/llm/download", post(post_brain_llm_download))
         .route("/api/brain/llm/launch", post(post_brain_llm_launch))
+        .route("/api/brain/ambient", post(post_brain_ambient))
+        .route("/api/tools/kuake/login", post(post_kuake_login))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))
         .route("/api/clipboard/{id}/pin", post(post_clipboard_pin))

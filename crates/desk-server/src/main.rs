@@ -17,8 +17,8 @@ use desk_core::{
 use desk_tools::{
     accel::{probe_all_with_hosts, AccelReport, ProbeResult},
     arknights::{
-        curated_catalog, download_operator, safe_asset_path, ArknightsOperatorInfo,
-        DownloadOperatorReq,
+        curated_catalog, download_operator, safe_asset_path, search_operators,
+        ArknightsOperatorInfo, DownloadOperatorReq, DownloadOperatorResp,
     },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
@@ -171,6 +171,7 @@ struct OkResponse {
         get_accel_probe,
         post_chsrc,
         get_arknights_operators,
+        get_arknights_search,
         post_arknights_download,
         post_overlay_launch,
         get_pet_behavior,
@@ -200,6 +201,7 @@ struct OkResponse {
         ChsrcOutput,
         ArknightsOperatorInfo,
         DownloadOperatorReq,
+        DownloadOperatorResp,
         OverlayLaunchRequest,
         PetBehaviorConfig,
         PetBehaviorHooks,
@@ -486,15 +488,35 @@ async fn get_arknights_operators() -> impl IntoResponse {
     Json(curated_catalog())
 }
 
+#[derive(Debug, Deserialize)]
+struct ArkSearchQuery {
+    q: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/arknights/search",
+    responses((status = 200, body = [ArknightsOperatorInfo]))
+)]
+async fn get_arknights_search(Query(query): Query<ArkSearchQuery>) -> impl IntoResponse {
+    let q = query.q.unwrap_or_default();
+    Json(search_operators(&q).await)
+}
+
 #[utoipa::path(
     post,
     path = "/api/arknights/download",
     request_body = DownloadOperatorReq,
-    responses((status = 200, body = OkResponse), (status = 400, body = ApiErrorBody))
+    responses((status = 200, body = DownloadOperatorResp), (status = 400, body = ApiErrorBody))
 )]
 async fn post_arknights_download(Json(req): Json<DownloadOperatorReq>) -> impl IntoResponse {
     match download_operator(&req.char_id).await {
-        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Ok((resolved_id, name_zh, _)) => Json(DownloadOperatorResp {
+            ok: true,
+            resolved_id,
+            name_zh,
+        })
+        .into_response(),
         Err(e) => error_response(e).into_response(),
     }
 }
@@ -669,6 +691,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/pet/keystroke", post(post_keystroke))
         .route("/api/pet/overlay/launch", post(post_overlay_launch))
         .route("/api/arknights/operators", get(get_arknights_operators))
+        .route("/api/arknights/search", get(get_arknights_search))
         .route("/api/arknights/download", post(post_arknights_download))
         .route(
             "/api/arknights/assets/{char_id}/{filename}",

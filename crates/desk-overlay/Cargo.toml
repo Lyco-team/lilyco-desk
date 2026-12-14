@@ -7,3 +7,6 @@ license.workspace = true
 [dependencies]
 tao = "0.33"
 wry = "0.51"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"

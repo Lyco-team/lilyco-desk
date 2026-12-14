@@ -1,0 +1,901 @@
+use base64::Engine;
+use desk_core::error::DeskError;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use tokio::process::Command;
+use utoipa::ToSchema;
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BrainMemory {
+    pub id: i64,
+    pub kind: String, // "episodic" | "ocr" | "kuake" | "schedule"
+    pub title: String,
+    pub content: String,
+    pub tags: String,
+    pub source_tool: String,
+    pub recall_count: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BrainSchedule {
+    pub id: i64,
+    pub time_slot: String,
+    pub title: String,
+    pub done: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EcosystemTool {
+    pub id: String,
+    pub name: String,
+    pub binary: String,
+    pub available: bool,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BrainToolStep {
+    pub tool: String,
+    pub action: String,
+    pub ok: bool,
+    pub output_preview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct BrainStatus {
+    pub minicpm_endpoint: String,
+    pub minicpm_model: String,
+    pub minicpm_online: bool,
+    pub turso_synced: bool,
+    pub memory_count: i64,
+    pub tools: Vec<EcosystemTool>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrainChatRequest {
+    pub prompt: String,
+    pub minicpm_endpoint: Option<String>,
+    pub minicpm_model: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BrainChatResponse {
+    pub reply: String,
+    pub used_minicpm: bool,
+    pub steps: Vec<BrainToolStep>,
+    pub recalled_memories: Vec<BrainMemory>,
+    pub saved_memory_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateScheduleRequest {
+    pub time_slot: String,
+    pub title: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SaveSecretsRequest {
+    pub kuake_cookie: Option<String>,
+    pub turso_url: Option<String>,
+    pub turso_token: Option<String>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct SecretsStatus {
+    pub kuake_cookie_set: bool,
+    pub turso_configured: bool,
+    pub gguf_downloaded: bool,
+    pub gguf_path: String,
+}
+
+#[derive(Clone)]
+pub struct BrainStore {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl BrainStore {
+    pub fn open(db_path: &str) -> Result<Self, DeskError> {
+        let conn = Connection::open(db_path).map_err(|e| DeskError::Storage {
+            reason: format!("open brain sqlite: {e}"),
+        })?;
+        let _ = conn.pragma_update(None, "journal_mode", "WAL");
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS brain_memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                tags TEXT NOT NULL DEFAULT '',
+                source_tool TEXT NOT NULL DEFAULT 'brain',
+                recall_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE VIRTUAL TABLE IF NOT EXISTS brain_memories_fts USING fts5(
+                title, content, tags, content='brain_memories', content_rowid='id'
+            );
+            CREATE TRIGGER IF NOT EXISTS brain_memories_ai AFTER INSERT ON brain_memories BEGIN
+                INSERT INTO brain_memories_fts(rowid, title, content, tags)
+                VALUES (new.id, new.title, new.content, new.tags);
+            END;
+            CREATE TRIGGER IF NOT EXISTS brain_memories_ad AFTER DELETE ON brain_memories BEGIN
+                INSERT INTO brain_memories_fts(brain_memories_fts, rowid, title, content, tags)
+                VALUES('delete', old.id, old.title, old.content, old.tags);
+            END;
+            CREATE TABLE IF NOT EXISTS brain_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                time_slot TEXT NOT NULL,
+                title TEXT NOT NULL,
+                done INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            CREATE TABLE IF NOT EXISTS brain_secrets (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            ",
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("init brain schema: {e}"),
+        })?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    pub fn add_memory(
+        &self,
+        kind: &str,
+        title: &str,
+        content: &str,
+        tags: &str,
+        source_tool: &str,
+    ) -> Result<BrainMemory, DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        conn.execute(
+            "INSERT INTO brain_memories (kind, title, content, tags, source_tool) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![kind, title, content, tags, source_tool],
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("insert memory: {e}"),
+        })?;
+        let id = conn.last_insert_rowid();
+        conn.query_row(
+            "SELECT id, kind, title, content, tags, source_tool, recall_count, created_at FROM brain_memories WHERE id = ?1",
+            params![id],
+            |r| {
+                Ok(BrainMemory {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    title: r.get(2)?,
+                    content: r.get(3)?,
+                    tags: r.get(4)?,
+                    source_tool: r.get(5)?,
+                    recall_count: r.get(6)?,
+                    created_at: r.get(7)?,
+                })
+            },
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("fetch inserted memory: {e}"),
+        })
+    }
+
+    pub fn recall(&self, query: Option<&str>, limit: usize) -> Result<Vec<BrainMemory>, DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        let limit_i64 = limit.min(100) as i64;
+        let q = query.map(str::trim).unwrap_or("");
+        let mut results = Vec::new();
+
+        if q.is_empty() {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, kind, title, content, tags, source_tool, recall_count, created_at
+                     FROM brain_memories ORDER BY id DESC LIMIT ?1",
+                )
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("prepare list memories: {e}"),
+                })?;
+            let rows = stmt
+                .query_map(params![limit_i64], |r| {
+                    Ok(BrainMemory {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        title: r.get(2)?,
+                        content: r.get(3)?,
+                        tags: r.get(4)?,
+                        source_tool: r.get(5)?,
+                        recall_count: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                })
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("query list memories: {e}"),
+                })?;
+            for r in rows.flatten() {
+                results.push(r);
+            }
+        } else {
+            let pattern = format!("%{q}%");
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, kind, title, content, tags, source_tool, recall_count, created_at
+                     FROM brain_memories
+                     WHERE title LIKE ?1 OR content LIKE ?1 OR tags LIKE ?1
+                     ORDER BY recall_count DESC, id DESC LIMIT ?2",
+                )
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("prepare search memories: {e}"),
+                })?;
+            let rows = stmt
+                .query_map(params![pattern, limit_i64], |r| {
+                    Ok(BrainMemory {
+                        id: r.get(0)?,
+                        kind: r.get(1)?,
+                        title: r.get(2)?,
+                        content: r.get(3)?,
+                        tags: r.get(4)?,
+                        source_tool: r.get(5)?,
+                        recall_count: r.get(6)?,
+                        created_at: r.get(7)?,
+                    })
+                })
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("query search memories: {e}"),
+                })?;
+            for r in rows.flatten() {
+                let _ = conn.execute(
+                    "UPDATE brain_memories SET recall_count = recall_count + 1 WHERE id = ?1",
+                    params![r.id],
+                );
+                results.push(r);
+            }
+        }
+        Ok(results)
+    }
+
+    pub fn memory_count(&self) -> i64 {
+        let Ok(conn) = self.conn.lock() else {
+            return 0;
+        };
+        conn.query_row("SELECT COUNT(*) FROM brain_memories", [], |r| r.get(0))
+            .unwrap_or(0)
+    }
+
+    pub fn list_schedules(&self) -> Result<Vec<BrainSchedule>, DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, time_slot, title, done, created_at FROM brain_schedules ORDER BY done ASC, id DESC LIMIT 40",
+            )
+            .map_err(|e| DeskError::Storage {
+                reason: format!("prepare schedules: {e}"),
+            })?;
+        let rows = stmt
+            .query_map([], |r| {
+                let done_i: i64 = r.get(3)?;
+                Ok(BrainSchedule {
+                    id: r.get(0)?,
+                    time_slot: r.get(1)?,
+                    title: r.get(2)?,
+                    done: done_i != 0,
+                    created_at: r.get(4)?,
+                })
+            })
+            .map_err(|e| DeskError::Storage {
+                reason: format!("query schedules: {e}"),
+            })?;
+        Ok(rows.flatten().collect())
+    }
+
+    pub fn add_schedule(&self, time_slot: &str, title: &str) -> Result<BrainSchedule, DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        conn.execute(
+            "INSERT INTO brain_schedules (time_slot, title) VALUES (?1, ?2)",
+            params![time_slot.trim(), title.trim()],
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("insert schedule: {e}"),
+        })?;
+        let id = conn.last_insert_rowid();
+        conn.query_row(
+            "SELECT id, time_slot, title, done, created_at FROM brain_schedules WHERE id = ?1",
+            params![id],
+            |r| {
+                let done_i: i64 = r.get(3)?;
+                Ok(BrainSchedule {
+                    id: r.get(0)?,
+                    time_slot: r.get(1)?,
+                    title: r.get(2)?,
+                    done: done_i != 0,
+                    created_at: r.get(4)?,
+                })
+            },
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("fetch schedule: {e}"),
+        })
+    }
+
+    pub fn toggle_schedule(&self, id: i64) -> Result<bool, DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        let changed = conn
+            .execute(
+                "UPDATE brain_schedules SET done = CASE WHEN done = 0 THEN 1 ELSE 0 END WHERE id = ?1",
+                params![id],
+            )
+            .map_err(|e| DeskError::Storage {
+                reason: format!("toggle schedule: {e}"),
+            })?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_secret(&self, key: &str, value: &str) -> Result<(), DeskError> {
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            conn.execute("DELETE FROM brain_secrets WHERE key = ?1", params![key])
+                .map_err(|e| DeskError::Storage {
+                    reason: format!("delete secret: {e}"),
+                })?;
+        } else {
+            conn.execute(
+                "INSERT INTO brain_secrets (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, trimmed],
+            )
+            .map_err(|e| DeskError::Storage {
+                reason: format!("save secret: {e}"),
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn get_secret(&self, key: &str) -> Option<String> {
+        if let Ok(env_val) = std::env::var(key) {
+            if !env_val.trim().is_empty() {
+                return Some(env_val);
+            }
+        }
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT value FROM brain_secrets WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+    }
+}
+
+pub fn default_gguf_path() -> std::path::PathBuf {
+    std::path::PathBuf::from("local_models/MiniCPM4-0.5B-Q4_K_M.gguf")
+}
+
+/// Download OpenBMB MiniCPM4-0.5B Q4_K_M GGUF (~380 MB) from HF-Mirror / HuggingFace
+/// into gitignored `local_models/`.
+pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
+    let dest = default_gguf_path();
+    if dest.is_file() {
+        return Ok(dest);
+    }
+    let urls = [
+        "https://hf-mirror.com/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
+        "https://huggingface.co/openbmb/MiniCPM4-0.5B-GGUF/resolve/main/MiniCPM4-0.5B-Q4_K_M.gguf",
+    ];
+    let client = reqwest::Client::builder()
+        .user_agent("LilycoDesk-MiniCPM/1.0")
+        .timeout(std::time::Duration::from_secs(300))
+        .build()
+        .map_err(|e| DeskError::NetworkProbe {
+            host: "hf-mirror.com".to_string(),
+            reason: format!("http client: {e}"),
+        })?;
+    for url in urls {
+        if let Ok(resp) = client.get(url).send().await {
+            if resp.status().is_success() {
+                if let Ok(bytes) = resp.bytes().await {
+                    if bytes.len() > 10_000_000 {
+                        if let Some(parent) = dest.parent() {
+                            std::fs::create_dir_all(parent).map_err(|e| DeskError::Storage {
+                                reason: format!("create local_models: {e}"),
+                            })?;
+                        }
+                        std::fs::write(&dest, bytes).map_err(|e| DeskError::Storage {
+                            reason: format!("write gguf: {e}"),
+                        })?;
+                        return Ok(dest);
+                    }
+                }
+            }
+        }
+    }
+    Err(DeskError::NetworkProbe {
+        host: "hf-mirror.com".to_string(),
+        reason: "下载 MiniCPM4-0.5B-Q4_K_M.gguf 失败，可手动放入 local_models/MiniCPM4-0.5B-Q4_K_M.gguf".to_string(),
+    })
+}
+
+fn find_binary(name: &str) -> Option<String> {
+    if let Some(home) = std::env::var_os("HOME") {
+        let local = Path::new(&home).join(".local/bin").join(name);
+        if local.is_file() {
+            return Some(local.to_string_lossy().to_string());
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}
+
+pub fn discover_ecosystem_tools() -> Vec<EcosystemTool> {
+    let specs = [
+        ("kuake", "Quark Cloud CLI (kuake)", "kuake", "列出/搜索/下载夸克网盘文件"),
+        ("umi-ocr", "Umi-OCR (Paddle)", "umi-ocr", "本地高精度中文图片文字识别"),
+        ("tesseract", "Tesseract OCR", "tesseract", "轻量离线 CLI OCR 识别"),
+        ("chsrc", "chsrc 换源工具", "chsrc", "全平台软件源测速与一键切换"),
+        ("lilyco", "Lilyco App CLI", "lilyco", "Lilyco 生态应用注册与调度"),
+    ];
+    specs
+        .into_iter()
+        .map(|(id, name, bin, desc)| {
+            let resolved = find_binary(bin);
+            EcosystemTool {
+                id: id.to_string(),
+                name: name.to_string(),
+                binary: resolved.clone().unwrap_or_else(|| bin.to_string()),
+                available: resolved.is_some(),
+                description: desc.to_string(),
+            }
+        })
+        .collect()
+}
+
+/// Optional TursoDB HTTP pipeline sync (zero extra C deps, uses rustls-tls reqwest).
+async fn sync_memory_to_turso(store: &BrainStore, mem: &BrainMemory) {
+    let (Some(url), Some(token)) = (
+        store.get_secret("TURSO_DATABASE_URL"),
+        store.get_secret("TURSO_AUTH_TOKEN"),
+    ) else {
+        return;
+    };
+    let http_url = url
+        .replace("libsql://", "https://")
+        .trim_end_matches('/')
+        .to_string();
+    let endpoint = format!("{http_url}/v2/pipeline");
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+    else {
+        return;
+    };
+    let body = serde_json::json!({
+        "requests": [
+            {
+                "type": "execute",
+                "stmt": {
+                    "sql": "CREATE TABLE IF NOT EXISTS brain_memories (id INTEGER PRIMARY KEY, kind TEXT, title TEXT, content TEXT, tags TEXT, source_tool TEXT, created_at TEXT)"
+                }
+            },
+            {
+                "type": "execute",
+                "stmt": {
+                    "sql": "INSERT OR REPLACE INTO brain_memories (id, kind, title, content, tags, source_tool, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "args": [
+                        {"type": "integer", "value": mem.id.to_string()},
+                        {"type": "text", "value": mem.kind},
+                        {"type": "text", "value": mem.title},
+                        {"type": "text", "value": mem.content},
+                        {"type": "text", "value": mem.tags},
+                        {"type": "text", "value": mem.source_tool},
+                        {"type": "text", "value": mem.created_at}
+                    ]
+                }
+            },
+            { "type": "close" }
+        ]
+    });
+    let _ = client
+        .post(endpoint)
+        .bearer_auth(token)
+        .json(&body)
+        .send()
+        .await;
+}
+
+async fn run_kuake_list(store: &BrainStore, path: &str) -> BrainToolStep {
+    let Some(bin) = find_binary("kuake") else {
+        return BrainToolStep {
+            tool: "kuake".to_string(),
+            action: format!("kuake list {path}"),
+            ok: false,
+            output_preview: "未找到 kuake CLI（请确认 ~/.local/bin/kuake 存在）".to_string(),
+        };
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(["list", path]);
+    if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
+        cmd.env("KUAKE_COOKIE", cookie);
+    }
+    match cmd.output().await {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let combined = if stdout.is_empty() { stderr } else { stdout };
+            let preview: String = combined.chars().take(600).collect();
+            BrainToolStep {
+                tool: "kuake".to_string(),
+                action: format!("kuake list {path}"),
+                ok: out.status.success(),
+                output_preview: if preview.is_empty() {
+                    "(空目录)".to_string()
+                } else {
+                    preview
+                },
+            }
+        }
+        Err(e) => BrainToolStep {
+            tool: "kuake".to_string(),
+            action: format!("kuake list {path}"),
+            ok: false,
+            output_preview: format!("执行失败: {e}"),
+        },
+    }
+}
+
+async fn run_local_ocr(image_path: &Path) -> BrainToolStep {
+    // 1. Try Umi-OCR local HTTP API (127.0.0.1:1224/api/ocr) if running
+    if let Ok(bytes) = tokio::fs::read(image_path).await {
+        let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+        if let Ok(client) = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+        {
+            if let Ok(resp) = client
+                .post("http://127.0.0.1:1224/api/ocr")
+                .json(&serde_json::json!({ "base64": b64 }))
+                .send()
+                .await
+            {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    if let Some(arr) = json.get("data").and_then(|d| d.as_array()) {
+                        let lines: Vec<&str> = arr
+                            .iter()
+                            .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
+                            .collect();
+                        if !lines.is_empty() {
+                            return BrainToolStep {
+                                tool: "umi-ocr".to_string(),
+                                action: format!("POST 127.0.0.1:1224/api/ocr ({})", image_path.display()),
+                                ok: true,
+                                output_preview: lines.join("\n").chars().take(600).collect(),
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback to tesseract CLI
+    if let Some(bin) = find_binary("tesseract") {
+        if let Ok(out) = Command::new(bin)
+            .args([
+                image_path.to_string_lossy().as_ref(),
+                "stdout",
+                "-l",
+                "chi_sim+eng",
+            ])
+            .output()
+            .await
+        {
+            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return BrainToolStep {
+                tool: "tesseract".to_string(),
+                action: format!("tesseract {} stdout -l chi_sim+eng", image_path.display()),
+                ok: out.status.success() && !text.is_empty(),
+                output_preview: if text.is_empty() {
+                    String::from_utf8_lossy(&out.stderr).chars().take(240).collect()
+                } else {
+                    text.chars().take(600).collect()
+                },
+            };
+        }
+    }
+
+    BrainToolStep {
+        tool: "ocr".to_string(),
+        action: format!("ocr {}", image_path.display()),
+        ok: false,
+        output_preview: "请启动 umi-ocr 或安装 tesseract chi_sim 语言包".to_string(),
+    }
+}
+
+pub async fn check_minicpm_online(endpoint: &str) -> bool {
+    let base = endpoint
+        .trim_end_matches("/chat/completions")
+        .trim_end_matches('/');
+    let models_url = format!("{base}/models");
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(800))
+        .build()
+    else {
+        return false;
+    };
+    client
+        .get(models_url)
+        .send()
+        .await
+        .map(|r| r.status().is_success())
+        .unwrap_or(false)
+}
+
+async fn call_minicpm(
+    endpoint: &str,
+    model: &str,
+    user_prompt: &str,
+    tool_context: &str,
+) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .ok()?;
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.4,
+        "max_tokens": 384,
+        "messages": [
+            {
+                "role": "system",
+                "content": "你是 Lilyco Desk 的桌面伴侣阿米娅（由 MiniCPM 轻量端侧模型驱动）。请用简洁、温暖、信息密度高的中文总结工具执行结果与记忆索引，禁止编造未观察到的内容。"
+            },
+            {
+                "role": "user",
+                "content": format!("用户指令：{user_prompt}\n\n[已执行的工具与大脑记忆上下文]\n{tool_context}")
+            }
+        ]
+    });
+    let resp = client.post(endpoint).json(&body).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val = resp.json::<serde_json::Value>().await.ok()?;
+    val.pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub async fn run_brain_agent(
+    store: &BrainStore,
+    req: &BrainChatRequest,
+) -> Result<BrainChatResponse, DeskError> {
+    let prompt = req.prompt.trim();
+    if prompt.is_empty() {
+        return Err(DeskError::InvalidInput {
+            field: "prompt".to_string(),
+            reason: "请输入指令".to_string(),
+        });
+    }
+
+    let endpoint = req
+        .minicpm_endpoint
+        .clone()
+        .or_else(|| std::env::var("MINICPM_API_URL").ok())
+        .unwrap_or_else(|| "http://127.0.0.1:4897/v1/chat/completions".to_string());
+    let model = req
+        .minicpm_model
+        .clone()
+        .or_else(|| std::env::var("MINICPM_MODEL").ok())
+        .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string());
+
+    let mut steps: Vec<BrainToolStep> = Vec::new();
+    let mut context_parts: Vec<String> = Vec::new();
+
+    // 1. Human-Brain Associative Recall (SQLite FTS5 / TursoDB)
+    let keyword = prompt
+        .replace("帮我看看", "")
+        .replace("夸克网盘", "")
+        .replace("夸克", "")
+        .replace("找一下", "")
+        .replace("我的", "")
+        .trim()
+        .to_string();
+    let recalled = store.recall(
+        if keyword.chars().count() >= 2 {
+            Some(&keyword)
+        } else {
+            None
+        },
+        5,
+    )?;
+    if !recalled.is_empty() {
+        context_parts.push(format!(
+            "大脑历史记忆命中 {} 条：{}",
+            recalled.len(),
+            recalled
+                .iter()
+                .map(|m| format!("[{}] {}", m.title, m.content.chars().take(120).collect::<String>()))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+    }
+
+    // 2. Ecosystem Tool Orchestration: Kuake Cloud Drive + OCR
+    let wants_kuake = prompt.contains("夸克")
+        || prompt.to_lowercase().contains("kuake")
+        || prompt.contains("网盘")
+        || prompt.contains("营业执照");
+    if wants_kuake {
+        let list_step = run_kuake_list(store, "/").await;
+        context_parts.push(format!("kuake list / => {}", list_step.output_preview));
+        // If output contains a matching image file line, try downloading & OCR
+        let maybe_img = list_step
+            .output_preview
+            .lines()
+            .find(|l| {
+                let low = l.to_lowercase();
+                (low.contains(".png") || low.contains(".jpg") || low.contains(".jpeg"))
+                    && (keyword.is_empty() || l.contains(&keyword) || l.contains("营业执照"))
+            })
+            .map(str::trim)
+            .map(str::to_string);
+        steps.push(list_step);
+
+        if let (Some(img_line), Some(kuake_bin)) = (maybe_img, find_binary("kuake")) {
+            let remote_path = if img_line.starts_with('/') {
+                img_line.clone()
+            } else {
+                format!("/{}", img_line.split_whitespace().last().unwrap_or(&img_line))
+            };
+            let tmp_dest = std::env::temp_dir().join("lilyco_kuake_ocr_target.png");
+            let mut dl_cmd = Command::new(kuake_bin);
+            dl_cmd.args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()]);
+            if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
+                dl_cmd.env("KUAKE_COOKIE", cookie);
+            }
+            let dl_ok = dl_cmd
+                .output()
+                .await
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            steps.push(BrainToolStep {
+                tool: "kuake".to_string(),
+                action: format!("kuake download {remote_path}"),
+                ok: dl_ok,
+                output_preview: if dl_ok {
+                    format!("已下载到临时目录 {}", tmp_dest.display())
+                } else {
+                    "下载未成功（请确认 KUAKE_COOKIE 权限）".to_string()
+                },
+            });
+            if dl_ok && tmp_dest.is_file() {
+                let ocr_step = run_local_ocr(&tmp_dest).await;
+                context_parts.push(format!("OCR 识别结果 => {}", ocr_step.output_preview));
+                steps.push(ocr_step);
+                let _ = tokio::fs::remove_file(&tmp_dest).await;
+            }
+        }
+    }
+
+    // 3. Daily Schedule Extraction
+    let wants_schedule = prompt.contains("安排")
+        || prompt.contains("日程")
+        || prompt.contains("提醒")
+        || prompt.contains("待办");
+    if wants_schedule {
+        let time_slot = if prompt.contains("明天") {
+            "明天"
+        } else if prompt.contains("下午") {
+            "今天 下午"
+        } else if prompt.contains("晚上") {
+            "今天 晚上"
+        } else {
+            "今日待办"
+        };
+        if let Ok(item) = store.add_schedule(time_slot, prompt) {
+            steps.push(BrainToolStep {
+                tool: "schedule".to_string(),
+                action: format!("add_schedule({})", item.time_slot),
+                ok: true,
+                output_preview: format!("已加入日程 #{}: [{}] {}", item.id, item.time_slot, item.title),
+            });
+            context_parts.push(format!("已记录日程：[{}] {}", item.time_slot, item.title));
+        }
+    }
+
+    // 4. Persist this interaction into Human-Brain Memory (SQLite FTS5 + optional TursoDB)
+    let summary_content = if context_parts.is_empty() {
+        format!("用户指令：{prompt}")
+    } else {
+        context_parts.join("\n")
+    };
+    let source_tool = steps
+        .first()
+        .map(|s| s.tool.as_str())
+        .unwrap_or("brain");
+    let saved = store.add_memory(
+        if wants_kuake {
+            "kuake"
+        } else if wants_schedule {
+            "schedule"
+        } else {
+            "episodic"
+        },
+        &prompt.chars().take(48).collect::<String>(),
+        &summary_content,
+        if wants_kuake {
+            "kuake,ocr,网盘"
+        } else if wants_schedule {
+            "日程,安排"
+        } else {
+            "对话,记忆"
+        },
+        source_tool,
+    )?;
+    sync_memory_to_turso(store, &saved).await;
+
+    // 5. Synthesize via local MiniCPM if online, otherwise crisp deterministic summary
+    let (reply, used_minicpm) =
+        if let Some(llm_reply) = call_minicpm(&endpoint, &model, prompt, &summary_content).await {
+            (llm_reply, true)
+        } else {
+            let mut lines = Vec::new();
+            if !steps.is_empty() {
+                for s in &steps {
+                    lines.push(format!(
+                        "• [{}] {} → {}",
+                        s.tool,
+                        if s.ok { "成功" } else { "提示" },
+                        s.output_preview
+                    ));
+                }
+            } else if !recalled.is_empty() {
+                lines.push(format!("从仿人脑索引中为你召回了 {} 条相关记忆：", recalled.len()));
+                for m in &recalled {
+                    lines.push(format!("• [{}] {}", m.title, m.content.chars().take(120).collect::<String>()));
+                }
+            } else {
+                lines.push("已记录到仿人脑记忆索引（SQLite FTS5 / TursoDB 兼容）。".to_string());
+            }
+            lines.push(format!(
+                "（端侧 MiniCPM `{model}` 未检测到运行中，已由本地工具编排器直接执行并写入记忆 #{}；启动 `ollama run {model}` 即可无缝切换小模型自然对话。）",
+                saved.id
+            ));
+            (lines.join("\n"), false)
+        };
+
+    Ok(BrainChatResponse {
+        reply,
+        used_minicpm,
+        steps,
+        recalled_memories: recalled,
+        saved_memory_id: Some(saved.id),
+    })
+}

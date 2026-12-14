@@ -1,18 +1,32 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Brain, Calendar, CheckCircle2, Circle, Database, Send, Wrench } from "lucide-react";
+import {
+  Brain,
+  Calendar,
+  CheckCircle2,
+  Circle,
+  Database,
+  Package,
+  Plus,
+  Send,
+  Wrench,
+} from "lucide-react";
 import {
   BrainChatResponse,
   BrainMemory,
   BrainSchedule,
   BrainStatus,
+  MarketToolSpec,
   SecretsStatus,
   downloadMiniCpmGguf,
   fetchBrainMemories,
   fetchBrainSchedules,
   fetchBrainStatus,
   fetchSecretsStatus,
+  fetchToolMarket,
+  installMarketTool,
   launchEmbeddedLlama,
   openKuakeLogin,
+  registerCustomTool,
   saveBrainSecrets,
   sendBrainChat,
   toggleBrainSchedule,
@@ -40,6 +54,11 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [vaultToast, setVaultToast] = useState<string | null>(null);
   const [memories, setMemories] = useState<BrainMemory[]>([]);
   const [schedules, setSchedules] = useState<BrainSchedule[]>([]);
+  const [marketTools, setMarketTools] = useState<MarketToolSpec[]>([]);
+  const [newToolName, setNewToolName] = useState("");
+  const [newToolKind, setNewToolKind] = useState<"http" | "cli">("http");
+  const [newToolDesc, setNewToolDesc] = useState("");
+  const [newToolEndpoint, setNewToolEndpoint] = useState("");
   const [memQuery, setMemQuery] = useState("");
   const [prompt, setPrompt] = useState("");
   const [endpoint, setEndpoint] = useState("");
@@ -50,16 +69,18 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
 
   const reloadAll = useCallback(async (q = "") => {
     try {
-      const [st, sec, mems, scheds] = await Promise.all([
+      const [st, sec, mems, scheds, mkt] = await Promise.all([
         fetchBrainStatus(),
         fetchSecretsStatus(),
         fetchBrainMemories(q),
         fetchBrainSchedules(),
+        fetchToolMarket(),
       ]);
       setStatus(st);
       setSecrets(sec);
       setMemories(mems);
       setSchedules(scheds);
+      setMarketTools(mkt);
       setEndpoint((prev) => prev || st.minicpm_endpoint);
       setModel((prev) => prev || st.minicpm_model);
     } catch {
@@ -367,6 +388,134 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             </button>
           </form>
         </div>
+      </div>
+
+      {/* Lilyco Agent Tool Market & Custom Tool Registration */}
+      <div className="moji-card space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Package className="h-4 w-4 text-[var(--moji-muted)]" />
+            <span>
+              {isEn
+                ? "Lilyco Agent Tool Market & Self-Discovery"
+                : "Lilyco Agent 工具市场 & 自定义工具注册"}
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-[var(--moji-muted)]">
+            {marketTools.filter((t) => t.installed).length} / {marketTools.length} 已装配 · Agent
+            自主阅读并调用
+          </span>
+        </div>
+
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {marketTools.map((tool) => (
+            <div
+              key={tool.name}
+              className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-semibold">{tool.name}</span>
+                  <span className="rounded-full bg-[var(--moji-control)] px-2 py-0.5 font-mono text-[10px] text-[var(--moji-muted)]">
+                    {tool.kind} · {tool.provider}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--moji-muted)]">
+                  {tool.description}
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="truncate font-mono text-[10px] text-[var(--moji-muted)]">
+                  {tool.endpoint_or_cmd}
+                </span>
+                {tool.installed ? (
+                  <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] text-emerald-400">
+                    ✓ 已安装
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setVaultToast(null);
+                      try {
+                        await installMarketTool(tool.name);
+                        await reloadAll(memQuery);
+                        setVaultToast(
+                          `已从市场安装工具 \`${tool.name}\`，MiniCPM 现在可以直接自主调用它！`
+                        );
+                      } catch (e) {
+                        setVaultToast(String(e));
+                      }
+                    }}
+                    className="moji-pill-btn shrink-0 px-2.5 py-0.5 text-[11px] font-medium"
+                  >
+                    + 安装
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Register custom HTTP API or local CLI tool */}
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!newToolName.trim() || !newToolEndpoint.trim()) return;
+            setVaultToast(null);
+            try {
+              await registerCustomTool({
+                name: newToolName.trim(),
+                kind: newToolKind,
+                description: newToolDesc.trim() || "自定义 Lilyco Agent 工具",
+                endpoint_or_cmd: newToolEndpoint.trim(),
+              });
+              setNewToolName("");
+              setNewToolDesc("");
+              setNewToolEndpoint("");
+              await reloadAll(memQuery);
+              setVaultToast("自定义工具已注册到本地 SQLite，Agent 将立即发现并自主调用！");
+            } catch (errReg) {
+              setVaultToast(String(errReg));
+            }
+          }}
+          className="grid gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-12"
+        >
+          <input
+            value={newToolName}
+            onChange={(e) => setNewToolName(e.target.value)}
+            placeholder="工具名 (如 exchange_rate)"
+            className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs sm:col-span-2"
+          />
+          <select
+            value={newToolKind}
+            onChange={(e) => setNewToolKind(e.target.value as "http" | "cli")}
+            className="moji-control min-h-9 rounded-xl px-2.5 font-mono text-xs sm:col-span-2"
+          >
+            <option value="http">云端 HTTP API</option>
+            <option value="cli">本地 CLI 命令</option>
+          </select>
+          <input
+            value={newToolDesc}
+            onChange={(e) => setNewToolDesc(e.target.value)}
+            placeholder="给 Agent 阅读的用途说明"
+            className="moji-control min-h-9 rounded-xl px-3 text-xs sm:col-span-3"
+          />
+          <input
+            value={newToolEndpoint}
+            onChange={(e) => setNewToolEndpoint(e.target.value)}
+            placeholder="URL (支持 {arg}) 或 CLI 命令"
+            className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs sm:col-span-3"
+          />
+          <button
+            type="submit"
+            disabled={!newToolName.trim() || !newToolEndpoint.trim()}
+            className="moji-pill-btn inline-flex min-h-9 items-center justify-center gap-1 px-3 text-xs font-semibold disabled:opacity-40 sm:col-span-2"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>注册工具</span>
+          </button>
+        </form>
       </div>
 
       {/* Two-Column Grid: Left Ecosystem Tools + Daily Schedule, Right Human-Brain Memory Index */}

@@ -122,6 +122,32 @@ pub struct AmbientCheckResponse {
     pub used_minicpm: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MarketToolSpec {
+    pub name: String,
+    pub provider: String,
+    pub kind: String, // "builtin" | "http" | "cli"
+    pub description: String,
+    pub endpoint_or_cmd: String,
+    pub installed: bool,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RegisterToolRequest {
+    pub name: String,
+    pub provider: Option<String>,
+    pub kind: String, // "http" | "cli"
+    pub description: String,
+    pub endpoint_or_cmd: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InstallMarketToolRequest {
+    pub name: String,
+}
+
 #[derive(Clone)]
 pub struct BrainStore {
     conn: Arc<Mutex<Connection>>,
@@ -166,6 +192,13 @@ impl BrainStore {
             CREATE TABLE IF NOT EXISTS brain_secrets (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS brain_tools (
+                name TEXT PRIMARY KEY,
+                provider TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                description TEXT NOT NULL,
+                endpoint_or_cmd TEXT NOT NULL
             );
             ",
         )
@@ -412,6 +445,194 @@ impl BrainStore {
         .ok()
         .filter(|s| !s.trim().is_empty())
     }
+
+    pub fn list_installed_tools(&self) -> Vec<MarketToolSpec> {
+        let mut out = core_builtin_tools();
+        let Ok(conn) = self.conn.lock() else {
+            return out;
+        };
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT name, provider, kind, description, endpoint_or_cmd FROM brain_tools ORDER BY name ASC",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |r| {
+                Ok(MarketToolSpec {
+                    name: r.get(0)?,
+                    provider: r.get(1)?,
+                    kind: r.get(2)?,
+                    description: r.get(3)?,
+                    endpoint_or_cmd: r.get(4)?,
+                    installed: true,
+                })
+            }) {
+                for spec in rows.flatten() {
+                    if !out.iter().any(|x| x.name == spec.name) {
+                        out.push(spec);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn upsert_tool(&self, spec: &MarketToolSpec) -> Result<(), DeskError> {
+        let valid_name = !spec.name.is_empty()
+            && spec.name.len() <= 40
+            && spec
+                .name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        if !valid_name {
+            return Err(DeskError::InvalidInput {
+                field: "name".to_string(),
+                reason: "工具名仅允许字母、数字、下划线和连字符".to_string(),
+            });
+        }
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        conn.execute(
+            "INSERT INTO brain_tools (name, provider, kind, description, endpoint_or_cmd)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(name) DO UPDATE SET
+               provider = excluded.provider,
+               kind = excluded.kind,
+               description = excluded.description,
+               endpoint_or_cmd = excluded.endpoint_or_cmd",
+            params![
+                spec.name,
+                spec.provider,
+                spec.kind,
+                spec.description,
+                spec.endpoint_or_cmd
+            ],
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("upsert tool: {e}"),
+        })?;
+        Ok(())
+    }
+}
+
+fn core_builtin_tools() -> Vec<MarketToolSpec> {
+    vec![
+        MarketToolSpec {
+            name: "ltime".to_string(),
+            provider: "lilyco-core".to_string(),
+            kind: "builtin".to_string(),
+            description: "查询当前本地日期与时间".to_string(),
+            endpoint_or_cmd: "ltime".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "kuake_list".to_string(),
+            provider: "kuake-studio".to_string(),
+            kind: "builtin".to_string(),
+            description: "列出夸克网盘目录文件，参数为路径（如 /）".to_string(),
+            endpoint_or_cmd: "kuake list".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "kuake_ocr".to_string(),
+            provider: "lilyco-ocr".to_string(),
+            kind: "builtin".to_string(),
+            description: "下载夸克网盘图片并用 OCR 提取文字，参数为远程路径".to_string(),
+            endpoint_or_cmd: "kuake+ocr".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "clipboard_read".to_string(),
+            provider: "lilyco-desk".to_string(),
+            kind: "builtin".to_string(),
+            description: "读取当前系统剪贴板内容".to_string(),
+            endpoint_or_cmd: "arboard".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "schedule_add".to_string(),
+            provider: "lilyco-brain".to_string(),
+            kind: "builtin".to_string(),
+            description: "添加日程提醒，参数为日程内容".to_string(),
+            endpoint_or_cmd: "brain_schedules".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "schedule_list".to_string(),
+            provider: "lilyco-brain".to_string(),
+            kind: "builtin".to_string(),
+            description: "查看已有日程列表".to_string(),
+            endpoint_or_cmd: "brain_schedules".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "memory_recall".to_string(),
+            provider: "lilyco-brain".to_string(),
+            kind: "builtin".to_string(),
+            description: "检索历史仿人脑记忆，参数为关键词".to_string(),
+            endpoint_or_cmd: "brain_memories_fts".to_string(),
+            installed: true,
+        },
+    ]
+}
+
+/// Official Lilyco Agent Tool Market catalog (cloud APIs + local CLI providers).
+pub fn market_catalog(store: &BrainStore) -> Vec<MarketToolSpec> {
+    let installed = store.list_installed_tools();
+    let mut catalog = vec![
+        MarketToolSpec {
+            name: "weather".to_string(),
+            provider: "lilyco-cloud-market".to_string(),
+            kind: "http".to_string(),
+            description: "查询全球任意城市实时天气（参数为城市名，如 Beijing / Shanghai）".to_string(),
+            endpoint_or_cmd: "https://wttr.in/{arg}?format=3&lang=zh".to_string(),
+            installed: false,
+        },
+        MarketToolSpec {
+            name: "ip_geo".to_string(),
+            provider: "lilyco-cloud-market".to_string(),
+            kind: "http".to_string(),
+            description: "查询当前公网出口 IP 与地理位置".to_string(),
+            endpoint_or_cmd: "https://ipinfo.io/json".to_string(),
+            installed: false,
+        },
+        MarketToolSpec {
+            name: "gh_repo".to_string(),
+            provider: "lilyco-cloud-market".to_string(),
+            kind: "http".to_string(),
+            description: "查询 GitHub 仓库简介与 Star 数（参数如 Lyco-team/lilyco-desk）".to_string(),
+            endpoint_or_cmd: "https://api.github.com/repos/{arg}".to_string(),
+            installed: false,
+        },
+        MarketToolSpec {
+            name: "chsrc_ls".to_string(),
+            provider: "chsrc-mirror".to_string(),
+            kind: "cli".to_string(),
+            description: "列出本机 chsrc 支持的软件源镜像目标".to_string(),
+            endpoint_or_cmd: "chsrc ls".to_string(),
+            installed: false,
+        },
+    ];
+    for item in &mut catalog {
+        item.installed = installed.iter().any(|x| x.name == item.name);
+    }
+    for inst in installed {
+        if !catalog.iter().any(|x| x.name == inst.name) {
+            catalog.push(inst);
+        }
+    }
+    catalog
+}
+
+pub fn install_market_tool(store: &BrainStore, name: &str) -> Result<MarketToolSpec, DeskError> {
+    let clean = name.trim();
+    let Some(mut spec) = market_catalog(store).into_iter().find(|t| t.name == clean) else {
+        return Err(DeskError::InvalidInput {
+            field: "name".to_string(),
+            reason: format!("市场中未找到工具 `{clean}`"),
+        });
+    };
+    spec.installed = true;
+    store.upsert_tool(&spec)?;
+    Ok(spec)
 }
 
 pub fn default_gguf_path() -> std::path::PathBuf {
@@ -907,25 +1128,30 @@ pub async fn check_minicpm_online(endpoint: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn call_minicpm_messages(
+async fn call_minicpm_conversation(
     endpoint: &str,
     model: &str,
     system: &str,
+    history: &[(String, String)],
     user: &str,
     max_tokens: u32,
+    temperature: f32,
 ) -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .ok()?;
+    let mut messages = vec![serde_json::json!({ "role": "system", "content": system })];
+    for (q, a) in history {
+        messages.push(serde_json::json!({ "role": "user", "content": q }));
+        messages.push(serde_json::json!({ "role": "assistant", "content": a }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": user }));
     let body = serde_json::json!({
         "model": model,
-        "temperature": 0.2,
+        "temperature": temperature,
         "max_tokens": max_tokens,
-        "messages": [
-            { "role": "system", "content": system },
-            { "role": "user", "content": user }
-        ]
+        "messages": messages
     });
     let resp = client.post(endpoint).json(&body).send().await.ok()?;
     if !resp.status().is_success() {
@@ -938,17 +1164,48 @@ async fn call_minicpm_messages(
         .filter(|s| !s.is_empty())
 }
 
+fn load_recent_working_memory(store: &BrainStore, limit: usize) -> Vec<(String, String)> {
+    let Ok(mems) = store.recall(None, limit * 2) else {
+        return Vec::new();
+    };
+    let mut turns: Vec<(String, String)> = Vec::new();
+    for m in mems {
+        if m.content.contains("大脑历史记忆命中") {
+            continue;
+        }
+        let mut q: Option<String> = None;
+        let mut a: Option<String> = None;
+        for line in m.content.lines() {
+            if let Some(rest) = line.strip_prefix("问：") {
+                q = Some(rest.trim().chars().take(80).collect());
+            } else if let Some(rest) = line.strip_prefix("答：") {
+                a = Some(rest.trim().chars().take(120).collect());
+            }
+        }
+        if let (Some(qv), Some(av)) = (q, a) {
+            if !qv.is_empty() && !av.is_empty() {
+                turns.push((qv, av));
+                if turns.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    turns.reverse();
+    turns
+}
+
 async fn call_minicpm(
     endpoint: &str,
     model: &str,
     user_prompt: &str,
     tool_context: &str,
 ) -> Option<String> {
-    let short_ctx: String = tool_context.chars().take(280).collect();
+    let short_ctx: String = tool_context.chars().take(320).collect();
     let sys = format!(
-        "你是明日方舟干员阿米娅，称呼用户为博士。根据以下工具结果直接用一句中文回答，不要反问或复述问题。\n{short_ctx}"
+        "你是明日方舟干员阿米娅，称呼用户为博士。必须严格按以下工具真实输出用一句中文回答，严禁篡改时间、数字、天气或错误信息，不要编造也不要反问。\n{short_ctx}"
     );
-    call_minicpm_messages(endpoint, model, &sys, user_prompt, 140).await
+    call_minicpm_conversation(endpoint, model, &sys, &[], user_prompt, 140, 0.1).await
 }
 
 async fn run_ltime_tool() -> BrainToolStep {
@@ -983,39 +1240,28 @@ async fn run_ltime_tool() -> BrainToolStep {
 
 /// Declarative Lilyco Tool Registry — the LLM itself chooses which tool to invoke
 /// via `CALL: <tool_name> <arg>` (zero hardcoded user-input keyword hooks).
-const TOOL_CATALOG_PROMPT: &str = "\
-你是明日方舟干员阿米娅，称呼用户为博士。可用 Lilyco 工具：
-- ltime: 查询当前日期与时间
-- kuake_list: 列出夸克网盘目录，参数为路径
-- kuake_ocr: 下载夸克网盘图片并 OCR 识别，参数为路径
-- clipboard_read: 读取系统剪贴板
-- schedule_add: 添加日程提醒，参数为内容
-- schedule_list: 查看日程列表
-- memory_recall: 检索历史记忆，参数为关键词
+fn build_dynamic_tool_catalog_prompt(tools: &[MarketToolSpec]) -> String {
+    let mut s = String::from("你是明日方舟干员阿米娅，称呼用户为博士。可用 Lilyco 工具：\n");
+    for t in tools {
+        s.push_str(&format!("- {}: {}\n", t.name, t.description));
+    }
+    s.push_str("- market_install: 从 Lilyco 工具市场安装新工具，参数为工具名（如 weather / ip_geo / gh_repo）\n\n");
+    s.push_str(
+        "示例：\n\
+         用户：现在几点了\n\
+         输出：CALL: ltime\n\
+         用户：看看夸克网盘文件\n\
+         输出：CALL: kuake_list /\n\
+         用户：北京天气怎么样\n\
+         输出：CALL: weather Beijing\n\
+         用户：你好\n\
+         输出：你好博士，阿米娅随时在桌角陪着您！\n\n\
+         需要工具时只输出一行 CALL: <tool> [arg]，否则直接回复。",
+    );
+    s
+}
 
-示例：
-用户：现在几点了
-输出：CALL: ltime
-用户：看看夸克网盘文件
-输出：CALL: kuake_list /
-用户：我刚才复制了什么
-输出：CALL: clipboard_read
-用户：你好
-输出：你好博士，阿米娅随时在桌角陪着您！
-
-需要工具时只输出一行 CALL: <tool> [arg]，否则直接回复。";
-
-const REGISTERED_TOOLS: &[&str] = &[
-    "ltime",
-    "kuake_list",
-    "kuake_ocr",
-    "clipboard_read",
-    "schedule_add",
-    "schedule_list",
-    "memory_recall",
-];
-
-fn parse_tool_call(raw: &str) -> Option<(String, String)> {
+fn parse_tool_call(raw: &str, valid_names: &[String]) -> Option<(String, String)> {
     for line in raw.lines() {
         let trimmed = line.trim();
         let rest = trimmed
@@ -1029,7 +1275,7 @@ fn parse_tool_call(raw: &str) -> Option<(String, String)> {
             let tool = parts
                 .next()
                 .unwrap_or("")
-                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
                 .to_lowercase();
             let arg = parts
                 .next()
@@ -1039,13 +1285,12 @@ fn parse_tool_call(raw: &str) -> Option<(String, String)> {
                 .trim_matches('"')
                 .trim_matches('\'')
                 .to_string();
-            if REGISTERED_TOOLS.contains(&tool.as_str()) {
+            if valid_names.iter().any(|n| n == &tool) {
                 return Some((tool, arg));
             }
         }
-        // Also accept direct `<tool_name>: <arg>` or `<tool_name>(<arg>)` emitted by small models
-        for &tool in REGISTERED_TOOLS {
-            if let Some(after) = trimmed.strip_prefix(tool) {
+        for tool in valid_names {
+            if let Some(after) = trimmed.strip_prefix(tool.as_str()) {
                 if after.is_empty()
                     || after.starts_with(':')
                     || after.starts_with('(')
@@ -1056,12 +1301,99 @@ fn parse_tool_call(raw: &str) -> Option<(String, String)> {
                         .trim_end_matches(')')
                         .trim()
                         .to_string();
-                    return Some((tool.to_string(), arg));
+                    return Some((tool.clone(), arg));
                 }
             }
         }
     }
     None
+}
+
+async fn execute_http_tool(spec: &MarketToolSpec, arg: &str) -> BrainToolStep {
+    let encoded_arg = if arg.trim().is_empty() {
+        "Beijing".to_string()
+    } else {
+        arg.trim().replace(' ', "%20")
+    };
+    let url = spec.endpoint_or_cmd.replace("{arg}", &encoded_arg);
+    let Ok(client) = reqwest::Client::builder()
+        .user_agent("LilycoDesk-ToolMarket/1.0")
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    else {
+        return BrainToolStep {
+            tool: spec.name.clone(),
+            action: format!("GET {url}"),
+            ok: false,
+            output_preview: "HTTP client init failed".to_string(),
+        };
+    };
+    match client.get(&url).send().await {
+        Ok(resp) => {
+            let ok = resp.status().is_success();
+            let text = resp.text().await.unwrap_or_default();
+            let preview: String = text.trim().chars().take(400).collect();
+            BrainToolStep {
+                tool: spec.name.clone(),
+                action: format!("GET {url}"),
+                ok,
+                output_preview: if preview.is_empty() {
+                    "(空响应)".to_string()
+                } else {
+                    preview
+                },
+            }
+        }
+        Err(e) => BrainToolStep {
+            tool: spec.name.clone(),
+            action: format!("GET {url}"),
+            ok: false,
+            output_preview: format!("请求失败: {e}"),
+        },
+    }
+}
+
+async fn execute_cli_tool(spec: &MarketToolSpec, arg: &str) -> BrainToolStep {
+    let mut parts = spec.endpoint_or_cmd.split_whitespace();
+    let Some(bin_name) = parts.next() else {
+        return BrainToolStep {
+            tool: spec.name.clone(),
+            action: spec.endpoint_or_cmd.clone(),
+            ok: false,
+            output_preview: "空命令".to_string(),
+        };
+    };
+    let Some(bin_path) = find_binary(bin_name) else {
+        return BrainToolStep {
+            tool: spec.name.clone(),
+            action: spec.endpoint_or_cmd.clone(),
+            ok: false,
+            output_preview: format!("未找到本机命令 `{bin_name}`"),
+        };
+    };
+    let mut args: Vec<String> = parts.map(str::to_string).collect();
+    if !arg.trim().is_empty() {
+        args.push(arg.trim().to_string());
+    }
+    match Command::new(bin_path).args(&args).output().await {
+        Ok(out) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let combined = if stdout.is_empty() { stderr } else { stdout };
+            BrainToolStep {
+                tool: spec.name.clone(),
+                action: format!("{} {}", bin_name, args.join(" ")),
+                ok: out.status.success(),
+                output_preview: combined.chars().take(400).collect(),
+            }
+        }
+        Err(e) => BrainToolStep {
+            tool: spec.name.clone(),
+            action: spec.endpoint_or_cmd.clone(),
+            ok: false,
+            output_preview: format!("执行失败: {e}"),
+        },
+    }
 }
 
 async fn execute_registered_tool(
@@ -1222,15 +1554,45 @@ async fn execute_registered_tool(
                 Vec::new(),
             ),
         },
-        other => (
-            BrainToolStep {
-                tool: other.to_string(),
-                action: format!("{other}({arg})"),
-                ok: false,
-                output_preview: format!("未知工具 `{other}`"),
-            },
-            Vec::new(),
-        ),
+        "market_install" => match install_market_tool(store, arg) {
+            Ok(spec) => (
+                BrainToolStep {
+                    tool: "market_install".to_string(),
+                    action: format!("install({})", spec.name),
+                    ok: true,
+                    output_preview: format!("已从 Lilyco 工具市场安装 `{}`（{}）", spec.name, spec.description),
+                },
+                Vec::new(),
+            ),
+            Err(e) => (
+                BrainToolStep {
+                    tool: "market_install".to_string(),
+                    action: format!("install({arg})"),
+                    ok: false,
+                    output_preview: e.to_string(),
+                },
+                Vec::new(),
+            ),
+        },
+        other => {
+            if let Some(spec) = store.list_installed_tools().into_iter().find(|t| t.name == other) {
+                if spec.kind == "http" {
+                    return (execute_http_tool(&spec, arg).await, Vec::new());
+                }
+                if spec.kind == "cli" {
+                    return (execute_cli_tool(&spec, arg).await, Vec::new());
+                }
+            }
+            (
+                BrainToolStep {
+                    tool: other.to_string(),
+                    action: format!("{other}({arg})"),
+                    ok: false,
+                    output_preview: format!("未知或未安装的工具 `{other}`，可在 Lilyco 工具市场一键安装"),
+                },
+                Vec::new(),
+            )
+        }
     }
 }
 
@@ -1260,28 +1622,62 @@ pub async fn run_brain_agent(
     let mut steps: Vec<BrainToolStep> = Vec::new();
     let mut recalled: Vec<BrainMemory> = Vec::new();
 
-    // Turn 1: Let the LLM itself decide whether to invoke a registered Lilyco tool (`CALL: tool arg`)
-    let turn1 = call_minicpm_messages(&endpoint, &model, TOOL_CATALOG_PROMPT, prompt, 96).await;
+    let installed_tools = store.list_installed_tools();
+    let mut catalog_prompt = build_dynamic_tool_catalog_prompt(&installed_tools);
+    let mut valid_names: Vec<String> = installed_tools.iter().map(|t| t.name.clone()).collect();
+    valid_names.push("market_install".to_string());
+    let working_memory = load_recent_working_memory(store, 3);
+    if !working_memory.is_empty() {
+        catalog_prompt.push_str("\n\n最近对话（短期工作记忆）：\n");
+        for (q, a) in &working_memory {
+            catalog_prompt.push_str(&format!("- 博士说：{q}｜阿米娅答：{a}\n"));
+        }
+    }
+    catalog_prompt.push_str(
+        "\n重要规则：若需要查询实时信息（时间/天气/网盘/日程/IP/仓库等），只输出一行 `CALL: 工具名 参数`；若只是闲聊或回忆最近对话，直接用中文回答。",
+    );
+
+    // Turn 1: Let the LLM itself decide whether to invoke any dynamically registered Lilyco tool
+    let turn1 = call_minicpm_conversation(
+        &endpoint,
+        &model,
+        &catalog_prompt,
+        &[],
+        prompt,
+        96,
+        0.1,
+    )
+    .await;
 
     let (reply, used_minicpm) = match turn1 {
         Some(raw) => {
-            if let Some((tool_name, arg)) = parse_tool_call(&raw) {
+            if let Some((tool_name, arg)) = parse_tool_call(&raw, &valid_names) {
                 let (step, mems) = execute_registered_tool(store, &tool_name, &arg).await;
                 if !mems.is_empty() {
                     recalled = mems;
                 }
                 let obs = format!("工具 {} 执行结果：{}", step.tool, step.output_preview);
+                let step_ok = step.ok;
+                let step_tool = step.tool.clone();
+                let step_preview = step.output_preview.clone();
                 steps.push(step);
-                // Turn 2: Feed real tool Observation back to the LLM to synthesize final reply
-                let final_reply = call_minicpm(&endpoint, &model, prompt, &obs)
+                // Turn 2: Feed real tool Observation back to the LLM to synthesize final reply;
+                // always preserve the exact verified tool output so tiny 0.5B models never corrupt numbers/times.
+                let llm_summary = call_minicpm(&endpoint, &model, prompt, &obs)
                     .await
                     .filter(|s| {
                         s != prompt
                             && !s
                                 .trim_end_matches(['？', '?'])
                                 .eq(prompt.trim_end_matches(['？', '?']))
-                    })
-                    .unwrap_or(obs);
+                    });
+                let final_reply = match llm_summary {
+                    Some(summary) if step_ok && !summary.contains(&step_preview) => {
+                        format!("{step_preview}\n\n（阿米娅：{summary}）")
+                    }
+                    Some(summary) => summary,
+                    None => format!("[{step_tool}] {step_preview}"),
+                };
                 (final_reply, true)
             } else {
                 (raw, true)

@@ -282,3 +282,98 @@ export async function savePetBehavior(cfg: PetBehaviorConfig): Promise<PetBehavi
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as PetBehaviorConfig;
 }
+
+export interface EcosystemTool {
+  id: string;
+  name: string;
+  binary: string;
+  available: boolean;
+  description: string;
+}
+
+export interface BrainMemory {
+  id: number;
+  kind: string;
+  title: string;
+  content: string;
+  tags: string;
+  source_tool: string;
+  recall_count: number;
+  created_at: string;
+}
+
+export interface BrainSchedule {
+  id: number;
+  time_slot: string;
+  title: string;
+  done: boolean;
+  created_at: string;
+}
+
+export interface BrainToolStep {
+  tool: string;
+  action: string;
+  ok: boolean;
+  output_preview: string;
+}
+
+export interface BrainStatus {
+  minicpm_endpoint: string;
+  minicpm_model: string;
+  minicpm_online: boolean;
+  turso_synced: boolean;
+  memory_count: number;
+  tools: EcosystemTool[];
+}
+
+export interface BrainChatResponse {
+  reply: string;
+  used_minicpm: boolean;
+  steps: BrainToolStep[];
+  recalled_memories: BrainMemory[];
+  saved_memory_id: number | null;
+}
+
+export async function fetchBrainStatus(): Promise<BrainStatus> {
+  const res = await fetch("/api/brain/status");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as BrainStatus;
+}
+
+export async function sendBrainChat(
+  prompt: string,
+  minicpmEndpoint?: string,
+  minicpmModel?: string
+): Promise<BrainChatResponse> {
+  const res = await fetch("/api/brain/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      minicpm_endpoint: minicpmEndpoint || undefined,
+      minicpm_model: minicpmModel || undefined,
+    }),
+  });
+  const data = (await res.json()) as BrainChatResponse & { message?: string };
+  if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
+  return data;
+}
+
+export async function fetchBrainMemories(q = ""): Promise<BrainMemory[]> {
+  const url = q.trim()
+    ? `/api/brain/memories?q=${encodeURIComponent(q.trim())}`
+    : "/api/brain/memories";
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as BrainMemory[];
+}
+
+export async function fetchBrainSchedules(): Promise<BrainSchedule[]> {
+  const res = await fetch("/api/brain/schedules");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as BrainSchedule[];
+}
+
+export async function toggleBrainSchedule(id: number): Promise<void> {
+  await fetch(`/api/brain/schedules/${id}/toggle`, { method: "POST" });
+}

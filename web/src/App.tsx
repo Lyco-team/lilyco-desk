@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Brain,
   Camera,
   ClipboardList,
   ExternalLink,
@@ -55,9 +56,10 @@ import {
   ThemeProvider,
 } from "@lyco-team/lilyco-ui/openui";
 import { mechVibesAudio } from "./audio/mechvibesAudio";
+import { BrainStudioPanel } from "./components/BrainStudioPanel";
 import { PetEventSignal, SpinePetCanvas } from "./components/SpinePetCanvas";
 
-type TabId = "pet" | "clipboard" | "screenshot" | "tools";
+type TabId = "pet" | "brain" | "clipboard" | "screenshot" | "tools";
 type KeyvizStyle = "mechanical" | "elevated" | "flat" | "neon";
 
 interface FloatingKeycap {
@@ -126,6 +128,16 @@ export function App() {
   const [opBusy, setOpBusy] = useState<string | null>(null);
   const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
   const [customSpineFiles, setCustomSpineFiles] = useState<FileList | null>(null);
+  const [overlayBarVisible, setOverlayBarVisible] = useState(false);
+  const overlayBarTimerRef = React.useRef<number | null>(null);
+
+  const flashOverlayBar = useCallback(() => {
+    setOverlayBarVisible(true);
+    if (overlayBarTimerRef.current) window.clearTimeout(overlayBarTimerRef.current);
+    overlayBarTimerRef.current = window.setTimeout(() => {
+      setOverlayBarVisible(false);
+    }, 3500);
+  }, []);
 
   // Live2DViewerEX Behavior & Global Hook
   const [behavior, setBehavior] = useState<PetBehaviorConfig>(DEFAULT_BEHAVIOR);
@@ -497,17 +509,25 @@ export function App() {
     const downloadedOps = operators.filter((o) => o.downloaded);
     return (
       <div
-        className="group relative flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent select-none"
+        className="relative flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent select-none"
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
           ipc?.postMessage("drag");
         }}
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
+          if ((e.target as HTMLElement).closest("button")) {
+            flashOverlayBar();
+            return;
+          }
+          flashOverlayBar();
           setEventSignal({ kind: "click", nonce: Date.now() + Math.random() });
         }}
       >
-        <div className="absolute top-2 right-2 left-2 z-20 flex items-center justify-between gap-1 rounded-full bg-[#171717]/80 px-2.5 py-1 text-[11px] text-[#ececec] opacity-0 backdrop-blur transition-opacity group-hover:opacity-100">
+        <div
+          className={`absolute top-2 right-2 left-2 z-20 flex items-center justify-between gap-1 rounded-full bg-[#171717]/80 px-2.5 py-1 text-[11px] text-[#ececec] backdrop-blur transition-opacity duration-300 ${
+            overlayBarVisible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          }`}
+        >
           <div className="flex items-center gap-1 overflow-x-auto">
             {(downloadedOps.length > 0
               ? downloadedOps
@@ -569,6 +589,7 @@ export function App() {
 
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
     { id: "pet", label: isEn ? "Companion & Audio" : "桌宠与键音", icon: <Sparkles className="h-4 w-4" /> },
+    { id: "brain", label: isEn ? "MiniCPM Brain" : "大脑与生态", icon: <Brain className="h-4 w-4" /> },
     { id: "clipboard", label: isEn ? "Clipboard" : "系统剪贴板", icon: <ClipboardList className="h-4 w-4" /> },
     { id: "screenshot", label: isEn ? "Screen Pin" : "截图与贴图", icon: <Camera className="h-4 w-4" /> },
     { id: "tools", label: isEn ? "Mirror & Direct-IP" : "换源与直连", icon: <Zap className="h-4 w-4" /> },
@@ -1082,6 +1103,8 @@ export function App() {
             </div>
           )}
 
+          {tab === "brain" && <BrainStudioPanel isEn={isEn} />}
+
           {tab === "clipboard" && (
             <section className="animate-panel space-y-6">
               <header>
@@ -1370,7 +1393,7 @@ export function App() {
 
         {/* Mobile Bottom TabBar */}
         <nav
-          className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-[var(--moji-line)] bg-[var(--moji-rail)] md:hidden"
+          className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-[var(--moji-line)] bg-[var(--moji-rail)] md:hidden"
           style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
         >
           {navItems.map((item) => (

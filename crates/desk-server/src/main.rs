@@ -20,6 +20,11 @@ use desk_tools::{
         curated_catalog, download_operator, safe_asset_path, search_operators,
         ArknightsOperatorInfo, DownloadOperatorReq, DownloadOperatorResp,
     },
+    brain::{
+        check_minicpm_online, discover_ecosystem_tools, run_brain_agent, BrainChatRequest,
+        BrainChatResponse, BrainMemory, BrainSchedule, BrainStatus, BrainStore, BrainToolStep,
+        CreateScheduleRequest, EcosystemTool,
+    },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
@@ -77,6 +82,7 @@ struct AppState {
     pet: Arc<Mutex<PetState>>,
     behavior: Arc<Mutex<PetBehaviorConfig>>,
     clipboard: ClipboardStore,
+    brain: BrainStore,
     events_tx: broadcast::Sender<String>,
 }
 
@@ -175,7 +181,13 @@ struct OkResponse {
         post_arknights_download,
         post_overlay_launch,
         get_pet_behavior,
-        put_pet_behavior
+        put_pet_behavior,
+        get_brain_status,
+        post_brain_chat,
+        get_brain_memories,
+        get_brain_schedules,
+        post_brain_schedule,
+        post_brain_schedule_toggle
     ),
     components(schemas(
         DeskConfig,
@@ -205,6 +217,14 @@ struct OkResponse {
         OverlayLaunchRequest,
         PetBehaviorConfig,
         PetBehaviorHooks,
+        BrainMemory,
+        BrainSchedule,
+        EcosystemTool,
+        BrainToolStep,
+        BrainStatus,
+        BrainChatRequest,
+        BrainChatResponse,
+        CreateScheduleRequest,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -682,6 +702,108 @@ fn spawn_global_input_hook(
     });
 }
 
+#[derive(Debug, Deserialize)]
+struct MemoryQuery {
+    q: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/brain/status",
+    responses((status = 200, body = BrainStatus))
+)]
+async fn get_brain_status(State(state): State<AppState>) -> impl IntoResponse {
+    let endpoint = std::env::var("MINICPM_API_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:11434/v1/chat/completions".to_string());
+    let model = std::env::var("MINICPM_MODEL")
+        .unwrap_or_else(|_| "openbmb/minicpm4:0.5b".to_string());
+    let minicpm_online = check_minicpm_online(&endpoint).await;
+    let turso_synced =
+        std::env::var("TURSO_DATABASE_URL").is_ok() && std::env::var("TURSO_AUTH_TOKEN").is_ok();
+    Json(BrainStatus {
+        minicpm_endpoint: endpoint,
+        minicpm_model: model,
+        minicpm_online,
+        turso_synced,
+        memory_count: state.brain.memory_count(),
+        tools: discover_ecosystem_tools(),
+    })
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/chat",
+    request_body = BrainChatRequest,
+    responses((status = 200, body = BrainChatResponse), (status = 400, body = ApiErrorBody))
+)]
+async fn post_brain_chat(
+    State(state): State<AppState>,
+    Json(req): Json<BrainChatRequest>,
+) -> impl IntoResponse {
+    match run_brain_agent(&state.brain, &req).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/brain/memories",
+    responses((status = 200, body = [BrainMemory]))
+)]
+async fn get_brain_memories(
+    State(state): State<AppState>,
+    Query(query): Query<MemoryQuery>,
+) -> impl IntoResponse {
+    match state.brain.recall(query.q.as_deref(), 30) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/brain/schedules",
+    responses((status = 200, body = [BrainSchedule]))
+)]
+async fn get_brain_schedules(State(state): State<AppState>) -> impl IntoResponse {
+    match state.brain.list_schedules() {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/schedules",
+    request_body = CreateScheduleRequest,
+    responses((status = 201, body = BrainSchedule))
+)]
+async fn post_brain_schedule(
+    State(state): State<AppState>,
+    Json(req): Json<CreateScheduleRequest>,
+) -> impl IntoResponse {
+    match state.brain.add_schedule(&req.time_slot, &req.title) {
+        Ok(item) => (StatusCode::CREATED, Json(item)).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/schedules/{id}/toggle",
+    responses((status = 200, body = OkResponse))
+)]
+async fn post_brain_schedule_toggle(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+) -> impl IntoResponse {
+    match state.brain.toggle_schedule(id) {
+        Ok(ok) => Json(OkResponse { ok }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(get_openapi))
@@ -696,6 +818,17 @@ fn build_router(state: AppState) -> Router {
         .route(
             "/api/arknights/assets/{char_id}/{filename}",
             get(get_arknights_asset),
+        )
+        .route("/api/brain/status", get(get_brain_status))
+        .route("/api/brain/chat", post(post_brain_chat))
+        .route("/api/brain/memories", get(get_brain_memories))
+        .route(
+            "/api/brain/schedules",
+            get(get_brain_schedules).post(post_brain_schedule),
+        )
+        .route(
+            "/api/brain/schedules/{id}/toggle",
+            post(post_brain_schedule_toggle),
         )
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))
@@ -727,6 +860,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port = config.app.server_port;
     let db_path = std::env::var("DESK_DB").unwrap_or_else(|_| "lilyco_desk.db".to_string());
     let clipboard = ClipboardStore::open(&db_path, config.app.max_clipboard_items)?;
+    let brain = BrainStore::open(&db_path)?;
     let pet = Arc::new(Mutex::new(PetState::new(&config.pet)));
     let behavior = Arc::new(Mutex::new(PetBehaviorConfig::default()));
     let (events_tx, _) = broadcast::channel(256);
@@ -740,6 +874,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         pet,
         behavior,
         clipboard,
+        brain,
         events_tx,
     };
 

@@ -80,8 +80,9 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
     if (eventSignal.nonce === 0) return;
     const now = performance.now();
     lastActivityRef.current = now;
-    const durationMs =
-      eventSignal.kind === "preview" ? 2400 : eventSignal.kind === "click" ? 1400 : 750;
+    // Typing on the keyboard wakes the pet from sleep without interrupting its autonomous walk/idle!
+    if (eventSignal.kind === "keystroke") return;
+    const durationMs = eventSignal.kind === "preview" ? 2400 : 1400;
     reactionRef.current = {
       kind: eventSignal.kind,
       anim: eventSignal.anim,

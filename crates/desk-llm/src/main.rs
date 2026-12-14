@@ -87,7 +87,7 @@ fn run_embedded_llama_inference(
     use llama_cpp_2::{
         context::params::LlamaContextParams,
         llama_batch::LlamaBatch,
-        model::{params::LlamaModelParams, AddBos, LlamaModel},
+        model::{params::LlamaModelParams, LlamaModel},
         sampling::LlamaSampler,
     };
     use std::num::NonZeroU32;
@@ -102,15 +102,14 @@ fn run_embedded_llama_inference(
     let model_params = LlamaModelParams::default();
     let model = LlamaModel::load_from_file(backend, model_path, &model_params)
         .map_err(|e| format!("load gguf failed: {e}"))?;
+    let vocab = model.vocab();
 
     let ctx_params = LlamaContextParams::default().with_n_ctx(NonZeroU32::new(2048));
     let mut ctx = model
         .new_context(backend, ctx_params)
         .map_err(|e| format!("create llama context failed: {e}"))?;
 
-    let tokens = model
-        .str_to_token(prompt, AddBos::Always)
-        .map_err(|e| format!("tokenize failed: {e}"))?;
+    let tokens = vocab.tokenize(prompt.as_bytes(), true, true);
 
     let mut batch = LlamaBatch::new(2048, 1);
     let last_idx = tokens.len().saturating_sub(1) as i32;
@@ -127,32 +126,29 @@ fn run_embedded_llama_inference(
         LlamaSampler::temp(0.45),
         LlamaSampler::dist(42),
     ]);
-    let mut output = String::new();
-    let mut n_cur = tokens.len() as i32;
-    let max_gen = max_tokens.clamp(32, 512) as i32;
+    let mut output_bytes: Vec<u8> = Vec::new();
+    let max_gen = max_tokens.clamp(32, 512) as usize;
 
-    for _ in 0..max_gen {
+    for n_cur in (tokens.len() as i32..).take(max_gen) {
         let token = sampler.sample(&ctx, batch.n_tokens() - 1);
         sampler.accept(token);
-        if model.is_eog_token(token) {
+        if vocab.is_eog(token) {
             break;
         }
-        if let Ok(piece) = model.token_to_str(token, llama_cpp_2::model::Special::Tokenize) {
-            if piece.contains("<|im_end|>") || piece.contains("</s>") {
-                break;
-            }
-            output.push_str(&piece);
+        let piece = vocab.token_to_piece(token, false, None);
+        if piece.windows(10).any(|w| w == b"<|im_end|>") {
+            break;
         }
+        output_bytes.extend_from_slice(&piece);
         batch.clear();
         batch
             .add(token, n_cur, &[0], true)
             .map_err(|e| format!("gen batch add: {e}"))?;
         ctx.decode(&mut batch)
             .map_err(|e| format!("gen decode failed: {e}"))?;
-        n_cur += 1;
     }
 
-    Ok(output.trim().to_string())
+    Ok(String::from_utf8_lossy(&output_bytes).trim().to_string())
 }
 
 async fn post_chat_completions(
@@ -177,36 +173,30 @@ async fn post_chat_completions(
         .await;
 
         match res {
-            Ok(Ok(text)) => {
-                return Json(ChatCompletionsResp {
-                    id: "desk-llama-embedded".to_string(),
-                    object: "chat.completion".to_string(),
-                    model: req.model.unwrap_or_else(|| state.model_name.clone()),
-                    choices: vec![ChatChoice {
-                        index: 0,
-                        message: ChatReplyMessage {
-                            role: "assistant".to_string(),
-                            content: text,
-                        },
-                        finish_reason: "stop".to_string(),
-                    }],
-                })
-                .into_response();
-            }
-            Ok(Err(e)) => {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(serde_json::json!({ "error": e })),
-                )
-                    .into_response();
-            }
-            Err(e) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(serde_json::json!({ "error": format!("inference join error: {e}") })),
-                )
-                    .into_response();
-            }
+            Ok(Ok(text)) => Json(ChatCompletionsResp {
+                id: "desk-llama-embedded".to_string(),
+                object: "chat.completion".to_string(),
+                model: req.model.unwrap_or_else(|| state.model_name.clone()),
+                choices: vec![ChatChoice {
+                    index: 0,
+                    message: ChatReplyMessage {
+                        role: "assistant".to_string(),
+                        content: text,
+                    },
+                    finish_reason: "stop".to_string(),
+                }],
+            })
+            .into_response(),
+            Ok(Err(e)) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("inference join error: {e}") })),
+            )
+                .into_response(),
         }
     }
 

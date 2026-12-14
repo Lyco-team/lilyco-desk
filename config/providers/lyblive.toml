@@ -1,0 +1,17 @@
+id = "lyblive"
+name = "lyblive B 站直播助手"
+category = "live"
+description = "接入 Lyco-team/lyblive (CLI + Web :8769)，供 AI 查看直播间状态、近期弹幕与统计"
+default_enabled = false
+
+[[tools]]
+name = "lyblive_status"
+kind = "cli"
+description = "查看 lyblive 直播间当前状态与会话信息"
+command = "lyblive status"
+
+[[tools]]
+name = "lyblive_danmaku"
+kind = "http"
+description = "读取本机 lyblive Web (:8769) 最近弹幕与热词统计"
+endpoint = "http://127.0.0.1:8769/api/danmaku/recent"

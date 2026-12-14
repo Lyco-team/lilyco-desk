@@ -22,14 +22,20 @@ use desk_tools::{
     },
     brain::{
         check_minicpm_online, default_gguf_path, discover_ecosystem_tools, download_minicpm_gguf,
-        install_market_tool, market_catalog, open_kuake_login_browser, run_ambient_companion,
-        run_brain_agent, AmbientCheckRequest, AmbientCheckResponse, AmbientContext,
-        BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule, BrainStatus, BrainStore,
-        BrainToolStep, CreateScheduleRequest, EcosystemTool, InstallMarketToolRequest,
-        MarketToolSpec, RegisterToolRequest, SaveSecretsRequest, SecretsStatus,
+        execute_registered_tool, install_market_tool, market_catalog, open_kuake_login_browser,
+        run_ambient_companion, run_brain_agent, AmbientCheckRequest, AmbientCheckResponse,
+        AmbientContext, BrainChatRequest, BrainChatResponse, BrainMemory, BrainSchedule,
+        BrainStatus, BrainStore, BrainToolStep, CreateScheduleRequest, EcosystemTool,
+        InstallMarketToolRequest, MarketToolSpec, RegisterToolRequest, SaveSecretsRequest,
+        SecretsStatus,
     },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
+    provider::{
+        build_unified_ai_manifest, launch_colibri_bonsai, load_all_providers,
+        register_provider_toml, stop_colibri_server, ProviderManifest, ProviderToolDef,
+        RegisterProviderRequest, UnifiedAiManifest,
+    },
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -199,6 +205,12 @@ struct OkResponse {
         get_brain_market,
         post_brain_market_install,
         post_brain_market_register,
+        post_brain_colibri_launch,
+        post_brain_colibri_stop,
+        get_ai_manifest,
+        get_ai_providers,
+        post_ai_provider_register,
+        post_ai_tool_run,
         post_kuake_login
     ),
     components(schemas(
@@ -245,6 +257,11 @@ struct OkResponse {
         MarketToolSpec,
         RegisterToolRequest,
         InstallMarketToolRequest,
+        ProviderManifest,
+        ProviderToolDef,
+        RegisterProviderRequest,
+        RunAiToolRequest,
+        UnifiedAiManifest,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -733,17 +750,38 @@ struct MemoryQuery {
     responses((status = 200, body = BrainStatus))
 )]
 async fn get_brain_status(State(state): State<AppState>) -> impl IntoResponse {
-    let endpoint = std::env::var("MINICPM_API_URL")
+    let colibri_ep = "http://127.0.0.1:8000/v1/chat/completions".to_string();
+    let embedded_ep = std::env::var("MINICPM_API_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string());
-    let model = std::env::var("MINICPM_MODEL")
-        .unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
-    let minicpm_online = check_minicpm_online(&endpoint).await;
+    let colibri_online = check_minicpm_online(&colibri_ep).await;
+    let embedded_online = check_minicpm_online(&embedded_ep).await;
+    let (endpoint, model, active_engine) = if colibri_online {
+        (
+            colibri_ep,
+            "bonsai-4b".to_string(),
+            "colibri:bonsai-4b".to_string(),
+        )
+    } else if embedded_online {
+        (
+            embedded_ep,
+            std::env::var("MINICPM_MODEL").unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string()),
+            "embedded-llama:MiniCPM4-0.5B".to_string(),
+        )
+    } else {
+        (
+            embedded_ep,
+            std::env::var("MINICPM_MODEL").unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string()),
+            "offline".to_string(),
+        )
+    };
     let turso_synced = state.brain.get_secret("TURSO_DATABASE_URL").is_some()
         && state.brain.get_secret("TURSO_AUTH_TOKEN").is_some();
     Json(BrainStatus {
         minicpm_endpoint: endpoint,
         minicpm_model: model,
-        minicpm_online,
+        minicpm_online: colibri_online || embedded_online,
+        colibri_online,
+        active_engine,
         turso_synced,
         memory_count: state.brain.memory_count(),
         tools: discover_ecosystem_tools(),
@@ -995,6 +1033,83 @@ async fn post_brain_market_register(
     }
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct RunAiToolRequest {
+    arg: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/colibri/launch",
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_brain_colibri_launch() -> impl IntoResponse {
+    match launch_colibri_bonsai() {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/brain/colibri/stop",
+    responses((status = 200, body = OkResponse))
+)]
+async fn post_brain_colibri_stop() -> impl IntoResponse {
+    match stop_colibri_server() {
+        Ok(()) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/ai/manifest",
+    responses((status = 200, body = UnifiedAiManifest))
+)]
+async fn get_ai_manifest(State(state): State<AppState>) -> impl IntoResponse {
+    Json(build_unified_ai_manifest(&state.brain).await)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/ai/providers",
+    responses((status = 200, body = [ProviderManifest]))
+)]
+async fn get_ai_providers() -> impl IntoResponse {
+    Json(load_all_providers())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/ai/providers/register",
+    request_body = RegisterProviderRequest,
+    responses((status = 201, body = ProviderManifest), (status = 400, body = ApiErrorBody))
+)]
+async fn post_ai_provider_register(Json(req): Json<RegisterProviderRequest>) -> impl IntoResponse {
+    match register_provider_toml(&req) {
+        Ok(manifest) => (StatusCode::CREATED, Json(manifest)).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/ai/tools/{name}/run",
+    request_body = RunAiToolRequest,
+    responses((status = 200, body = BrainToolStep))
+)]
+async fn post_ai_tool_run(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(req): Json<RunAiToolRequest>,
+) -> impl IntoResponse {
+    let arg = req.arg.unwrap_or_default();
+    let (step, _) = execute_registered_tool(&state.brain, &name, &arg).await;
+    Json(step)
+}
+
 #[utoipa::path(
     post,
     path = "/api/tools/kuake/login",
@@ -1044,6 +1159,15 @@ fn build_router(state: AppState) -> Router {
             "/api/brain/market/register",
             post(post_brain_market_register),
         )
+        .route("/api/brain/colibri/launch", post(post_brain_colibri_launch))
+        .route("/api/brain/colibri/stop", post(post_brain_colibri_stop))
+        .route("/api/ai/manifest", get(get_ai_manifest))
+        .route("/api/ai/providers", get(get_ai_providers))
+        .route(
+            "/api/ai/providers/register",
+            post(post_ai_provider_register),
+        )
+        .route("/api/ai/tools/{name}/run", post(post_ai_tool_run))
         .route("/api/tools/kuake/login", post(post_kuake_login))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))

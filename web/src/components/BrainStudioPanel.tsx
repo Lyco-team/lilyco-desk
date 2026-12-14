@@ -24,11 +24,13 @@ import {
   fetchSecretsStatus,
   fetchToolMarket,
   installMarketTool,
+  launchColibriEngine,
   launchEmbeddedLlama,
   openKuakeLogin,
   registerCustomTool,
   saveBrainSecrets,
   sendBrainChat,
+  stopColibriEngine,
   toggleBrainSchedule,
   triggerAmbientCompanion,
 } from "../api/client";
@@ -39,9 +41,12 @@ interface BrainStudioPanelProps {
 }
 
 const QUICK_PROMPTS = [
+  "看看我 Moji 书架有哪些漫画",
+  "帮我用 OCR 一起看看孤独小姐第 2 页画了什么",
+  "帮我挑首周杰伦的歌",
+  "帮我查一下夜曲的歌词",
+  "现在几点了",
   "帮我看看夸克网盘的内容，找一下我的营业执照",
-  "帮我安排明天上午 10 点整理 Lilyco 生态发布清单",
-  "回忆一下我之前查过的营业执照和网盘文件",
 ];
 
 export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
@@ -128,9 +133,17 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               }`}
             />
             {status?.minicpm_online
-              ? `MiniCPM 在线 (${status.minicpm_model})`
-              : "本地工具编排就绪（MiniCPM 可随时接入）"}
+              ? `${status.active_engine || status.minicpm_model} 在线`
+              : "本地工具编排就绪（可一键启动 Colibri / MiniCPM）"}
           </span>
+          <a
+            href="/api/ai/manifest"
+            target="_blank"
+            rel="noreferrer"
+            className="moji-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 font-mono"
+          >
+            AI Manifest ↗
+          </a>
           <span className="moji-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5">
             <Database className="h-3.5 w-3.5" />
             {status?.turso_synced ? "TursoDB + FTS5 已同步" : `SQLite FTS5 (${status?.memory_count ?? 0} 记忆)`}
@@ -217,13 +230,63 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           </div>
         )}
 
-        {/* MiniCPM Embedded llama.cpp + Local Endpoint Config */}
+        {/* Dual Engine Switcher: Colibri bonsai-4b (1.4GB low-priority) vs Embedded llama.cpp MiniCPM (254MB) */}
         <div className="space-y-3 border-t border-[var(--moji-line)] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium">
-              内嵌 llama.cpp 高性能推理（MiniCPM4-0.5B Q4_K_M · ~380MB）
+              随身零干扰双引擎（Colibri `bonsai-4b` 1.4GB 高智商 · 内嵌 `MiniCPM4-0.5B` 254MB 极省电）
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setLlmBusy("正在以低优先级 (nice -n 19) 启动 Colibri bonsai-4b (:8000)...");
+                  setVaultToast(null);
+                  try {
+                    await launchColibriEngine();
+                    setEndpoint("http://127.0.0.1:8000/v1/chat/completions");
+                    setModel("bonsai-4b");
+                    window.setTimeout(() => void reloadAll(memQuery), 1500);
+                    setVaultToast("已低优先级拉起 Colibri bonsai-4b (:8000)，仅占 ~1.4GB 内存！");
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  } finally {
+                    setLlmBusy(null);
+                  }
+                }}
+                className="rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
+              >
+                {status?.colibri_online ? "✓ Colibri bonsai-4b 在线" : "▶ 低优先级启动 Colibri (4B)"}
+              </button>
+              {status?.colibri_online && (
+                <button
+                  type="button"
+                  disabled={llmBusy !== null}
+                  onClick={async () => {
+                    await stopColibriEngine();
+                    setEndpoint("http://127.0.0.1:4897/v1/chat/completions");
+                    setModel("MiniCPM4-0.5B-Q4_K_M");
+                    window.setTimeout(() => void reloadAll(memQuery), 800);
+                    setVaultToast("Colibri 已休眠并释放 1.4GB 内存，已无缝切回极省电 MiniCPM！");
+                  }}
+                  className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                >
+                  💤 休眠释放内存
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setEndpoint("http://127.0.0.1:4897/v1/chat/completions");
+                  setModel("MiniCPM4-0.5B-Q4_K_M");
+                  setVaultToast("已切换至内嵌 llama.cpp MiniCPM4-0.5B (:4897, 254MB)");
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                切回 MiniCPM (254MB)
+              </button>
               <button
                 type="button"
                 disabled={llmBusy !== null}

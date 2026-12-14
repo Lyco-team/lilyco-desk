@@ -1,0 +1,21 @@
+id = "moji"
+name = "Moji 漫画阅读器"
+category = "manga"
+description = "接入本机 moji-server (:8787) 与离线书架库，支持书架/进度查询与 OCR 漫画单页共读"
+default_enabled = true
+
+[[tools]]
+name = "moji_shelf"
+kind = "http"
+description = "查看用户 Moji 漫画书架、总页数与当前阅读进度"
+endpoint = "http://127.0.0.1:8787/api/reader/shelf"
+sqlite_db = "~/.config/moji/moji.db"
+sqlite_query = "SELECT b.title AS 书名, b.id AS ID, COALESCE(p.page, 1) || '/' || b.pages AS 进度 FROM books b LEFT JOIN progress p ON p.book = b.id ORDER BY COALESCE(p.updated_at, 0) DESC"
+
+[[tools]]
+name = "moji_read_ocr"
+kind = "ocr_image"
+description = "读取 Moji 漫画页图并用本机 OCR 提取台词，与用户一起看漫画（参数如：孤独小姐 2，留空读最近一页）"
+sqlite_db = "~/.config/moji/moji.db"
+sqlite_query = "SELECT b.id, b.title, b.pages, COALESCE(p.page, 1) FROM books b LEFT JOIN progress p ON p.book = b.id ORDER BY COALESCE(p.updated_at, 0) DESC"
+image_dir = "~/.config/moji/pages"

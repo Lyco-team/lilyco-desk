@@ -50,6 +50,8 @@ pub struct BrainStatus {
     pub minicpm_endpoint: String,
     pub minicpm_model: String,
     pub minicpm_online: bool,
+    pub colibri_online: bool,
+    pub active_engine: String,
     pub turso_synced: bool,
     pub memory_count: i64,
     pub tools: Vec<EcosystemTool>,
@@ -448,6 +450,12 @@ impl BrainStore {
 
     pub fn list_installed_tools(&self) -> Vec<MarketToolSpec> {
         let mut out = core_builtin_tools();
+        // Hot-load default-enabled tools from declarative config/providers/*.toml
+        for spec in crate::provider::provider_tools_as_market_specs() {
+            if spec.installed && !out.iter().any(|x| x.name == spec.name) {
+                out.push(spec);
+            }
+        }
         let Ok(conn) = self.conn.lock() else {
             return out;
         };
@@ -574,43 +582,11 @@ fn core_builtin_tools() -> Vec<MarketToolSpec> {
     ]
 }
 
-/// Official Lilyco Agent Tool Market catalog (cloud APIs + local CLI providers).
+/// Dynamic Lilyco Agent Tool Market catalog — 100% driven by `config/providers/*.toml`
+/// + runtime SQLite `brain_tools` (zero hardcoded third-party apps in Rust).
 pub fn market_catalog(store: &BrainStore) -> Vec<MarketToolSpec> {
     let installed = store.list_installed_tools();
-    let mut catalog = vec![
-        MarketToolSpec {
-            name: "weather".to_string(),
-            provider: "lilyco-cloud-market".to_string(),
-            kind: "http".to_string(),
-            description: "查询全球任意城市实时天气（参数为城市名，如 Beijing / Shanghai）".to_string(),
-            endpoint_or_cmd: "https://wttr.in/{arg}?format=3&lang=zh".to_string(),
-            installed: false,
-        },
-        MarketToolSpec {
-            name: "ip_geo".to_string(),
-            provider: "lilyco-cloud-market".to_string(),
-            kind: "http".to_string(),
-            description: "查询当前公网出口 IP 与地理位置".to_string(),
-            endpoint_or_cmd: "https://ipinfo.io/json".to_string(),
-            installed: false,
-        },
-        MarketToolSpec {
-            name: "gh_repo".to_string(),
-            provider: "lilyco-cloud-market".to_string(),
-            kind: "http".to_string(),
-            description: "查询 GitHub 仓库简介与 Star 数（参数如 Lyco-team/lilyco-desk）".to_string(),
-            endpoint_or_cmd: "https://api.github.com/repos/{arg}".to_string(),
-            installed: false,
-        },
-        MarketToolSpec {
-            name: "chsrc_ls".to_string(),
-            provider: "chsrc-mirror".to_string(),
-            kind: "cli".to_string(),
-            description: "列出本机 chsrc 支持的软件源镜像目标".to_string(),
-            endpoint_or_cmd: "chsrc ls".to_string(),
-            installed: false,
-        },
-    ];
+    let mut catalog = crate::provider::provider_tools_as_market_specs();
     for item in &mut catalog {
         item.installed = installed.iter().any(|x| x.name == item.name);
     }
@@ -683,7 +659,7 @@ pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
     })
 }
 
-fn find_binary(name: &str) -> Option<String> {
+pub(crate) fn find_binary(name: &str) -> Option<String> {
     let names: Vec<String> = if cfg!(target_os = "windows") && !name.ends_with(".exe") {
         vec![format!("{name}.exe"), name.to_string()]
     } else {
@@ -1041,7 +1017,7 @@ async fn run_kuake_list(store: &BrainStore, path: &str) -> BrainToolStep {
     }
 }
 
-async fn run_local_ocr(image_path: &Path) -> BrainToolStep {
+pub(crate) async fn run_local_ocr(image_path: &Path) -> BrainToolStep {
     // 1. Try Umi-OCR local HTTP API (127.0.0.1:1224/api/ocr) if running
     if let Ok(bytes) = tokio::fs::read(image_path).await {
         let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -1254,6 +1230,12 @@ fn build_dynamic_tool_catalog_prompt(tools: &[MarketToolSpec]) -> String {
          输出：CALL: kuake_list /\n\
          用户：北京天气怎么样\n\
          输出：CALL: weather Beijing\n\
+         用户：看看我 Moji 书架有哪些漫画\n\
+         输出：CALL: moji_shelf\n\
+         用户：帮我用 OCR 一起看看孤独小姐第 2 页画了什么\n\
+         输出：CALL: moji_read_ocr 孤独小姐 2\n\
+         用户：帮我挑首周杰伦的歌\n\
+         输出：CALL: music_search 周杰伦\n\
          用户：你好\n\
          输出：你好博士，阿米娅随时在桌角陪着您！\n\n\
          需要工具时只输出一行 CALL: <tool> [arg]，否则直接回复。",
@@ -1396,7 +1378,7 @@ async fn execute_cli_tool(spec: &MarketToolSpec, arg: &str) -> BrainToolStep {
     }
 }
 
-async fn execute_registered_tool(
+pub async fn execute_registered_tool(
     store: &BrainStore,
     tool: &str,
     arg: &str,
@@ -1575,6 +1557,11 @@ async fn execute_registered_tool(
             ),
         },
         other => {
+            // 1. Hot-loaded declarative TOML providers (`config/providers/*.toml`)
+            if let Some((_prov, def)) = crate::provider::find_provider_tool(other) {
+                return (crate::provider::execute_provider_tool(&def, arg).await, Vec::new());
+            }
+            // 2. Runtime-registered custom SQLite tools
             if let Some(spec) = store.list_installed_tools().into_iter().find(|t| t.name == other) {
                 if spec.kind == "http" {
                     return (execute_http_tool(&spec, arg).await, Vec::new());
@@ -1588,7 +1575,7 @@ async fn execute_registered_tool(
                     tool: other.to_string(),
                     action: format!("{other}({arg})"),
                     ok: false,
-                    output_preview: format!("未知或未安装的工具 `{other}`，可在 Lilyco 工具市场一键安装"),
+                    output_preview: format!("未知或未安装的工具 `{other}`，可在 config/providers/ 或工具市场添加"),
                 },
                 Vec::new(),
             )
@@ -1608,16 +1595,38 @@ pub async fn run_brain_agent(
         });
     }
 
-    let endpoint = req
-        .minicpm_endpoint
-        .clone()
-        .or_else(|| std::env::var("MINICPM_API_URL").ok())
-        .unwrap_or_else(|| "http://127.0.0.1:4897/v1/chat/completions".to_string());
-    let model = req
-        .minicpm_model
-        .clone()
-        .or_else(|| std::env::var("MINICPM_MODEL").ok())
-        .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string());
+    let colibri_ep = "http://127.0.0.1:8000/v1/chat/completions".to_string();
+    let (endpoint, model) = if let Some(ep) = req.minicpm_endpoint.clone().filter(|s| !s.trim().is_empty()) {
+        let m = req
+            .minicpm_model
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if ep.contains(":8000") {
+                    "bonsai-4b".to_string()
+                } else {
+                    "MiniCPM4-0.5B-Q4_K_M".to_string()
+                }
+            });
+        (ep, m)
+    } else if check_minicpm_online(&colibri_ep).await {
+        (
+            colibri_ep,
+            req.minicpm_model
+                .clone()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "bonsai-4b".to_string()),
+        )
+    } else {
+        (
+            std::env::var("MINICPM_API_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string()),
+            req.minicpm_model
+                .clone()
+                .or_else(|| std::env::var("MINICPM_MODEL").ok())
+                .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string()),
+        )
+    };
 
     let mut steps: Vec<BrainToolStep> = Vec::new();
     let mut recalled: Vec<BrainMemory> = Vec::new();

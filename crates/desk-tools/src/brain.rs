@@ -907,11 +907,12 @@ pub async fn check_minicpm_online(endpoint: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn call_minicpm(
+async fn call_minicpm_messages(
     endpoint: &str,
     model: &str,
-    user_prompt: &str,
-    tool_context: &str,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
 ) -> Option<String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
@@ -919,17 +920,11 @@ async fn call_minicpm(
         .ok()?;
     let body = serde_json::json!({
         "model": model,
-        "temperature": 0.4,
-        "max_tokens": 384,
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
         "messages": [
-            {
-                "role": "system",
-                "content": "你是 Lilyco Desk 的桌面伴侣阿米娅（由 MiniCPM 轻量端侧模型驱动）。请用简洁、温暖、信息密度高的中文总结工具执行结果与记忆索引，禁止编造未观察到的内容。"
-            },
-            {
-                "role": "user",
-                "content": format!("用户指令：{user_prompt}\n\n[已执行的工具与大脑记忆上下文]\n{tool_context}")
-            }
+            { "role": "system", "content": system },
+            { "role": "user", "content": user }
         ]
     });
     let resp = client.post(endpoint).json(&body).send().await.ok()?;
@@ -941,6 +936,302 @@ async fn call_minicpm(
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+async fn call_minicpm(
+    endpoint: &str,
+    model: &str,
+    user_prompt: &str,
+    tool_context: &str,
+) -> Option<String> {
+    let short_ctx: String = tool_context.chars().take(280).collect();
+    let sys = format!(
+        "你是明日方舟干员阿米娅，称呼用户为博士。根据以下工具结果直接用一句中文回答，不要反问或复述问题。\n{short_ctx}"
+    );
+    call_minicpm_messages(endpoint, model, &sys, user_prompt, 140).await
+}
+
+async fn run_ltime_tool() -> BrainToolStep {
+    if let Some(bin) = find_binary("ltime") {
+        if let Ok(out) = Command::new(bin).output().await {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !s.is_empty() {
+                return BrainToolStep {
+                    tool: "ltime".to_string(),
+                    action: "ltime".to_string(),
+                    ok: true,
+                    output_preview: s,
+                };
+            }
+        }
+    }
+    let now_str = match Command::new("date")
+        .arg("+%Y年%m月%d日 %H:%M:%S %A")
+        .output()
+        .await
+    {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        Err(_) => "未知时间".to_string(),
+    };
+    BrainToolStep {
+        tool: "ltime".to_string(),
+        action: "local_clock".to_string(),
+        ok: true,
+        output_preview: format!("当前本地时间：{now_str}"),
+    }
+}
+
+/// Declarative Lilyco Tool Registry — the LLM itself chooses which tool to invoke
+/// via `CALL: <tool_name> <arg>` (zero hardcoded user-input keyword hooks).
+const TOOL_CATALOG_PROMPT: &str = "\
+你是明日方舟干员阿米娅，称呼用户为博士。可用 Lilyco 工具：
+- ltime: 查询当前日期与时间
+- kuake_list: 列出夸克网盘目录，参数为路径
+- kuake_ocr: 下载夸克网盘图片并 OCR 识别，参数为路径
+- clipboard_read: 读取系统剪贴板
+- schedule_add: 添加日程提醒，参数为内容
+- schedule_list: 查看日程列表
+- memory_recall: 检索历史记忆，参数为关键词
+
+示例：
+用户：现在几点了
+输出：CALL: ltime
+用户：看看夸克网盘文件
+输出：CALL: kuake_list /
+用户：我刚才复制了什么
+输出：CALL: clipboard_read
+用户：你好
+输出：你好博士，阿米娅随时在桌角陪着您！
+
+需要工具时只输出一行 CALL: <tool> [arg]，否则直接回复。";
+
+const REGISTERED_TOOLS: &[&str] = &[
+    "ltime",
+    "kuake_list",
+    "kuake_ocr",
+    "clipboard_read",
+    "schedule_add",
+    "schedule_list",
+    "memory_recall",
+];
+
+fn parse_tool_call(raw: &str) -> Option<(String, String)> {
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        let rest = trimmed
+            .strip_prefix("CALL:")
+            .or_else(|| trimmed.strip_prefix("call:"))
+            .or_else(|| trimmed.strip_prefix("输出：CALL:"))
+            .or_else(|| trimmed.strip_prefix("输出: CALL:"));
+        if let Some(body) = rest {
+            let body = body.trim();
+            let mut parts = body.splitn(2, |c: char| c.is_whitespace() || c == '(');
+            let tool = parts
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .to_lowercase();
+            let arg = parts
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches(')')
+                .trim_matches('"')
+                .trim_matches('\'')
+                .to_string();
+            if REGISTERED_TOOLS.contains(&tool.as_str()) {
+                return Some((tool, arg));
+            }
+        }
+        // Also accept direct `<tool_name>: <arg>` or `<tool_name>(<arg>)` emitted by small models
+        for &tool in REGISTERED_TOOLS {
+            if let Some(after) = trimmed.strip_prefix(tool) {
+                if after.is_empty()
+                    || after.starts_with(':')
+                    || after.starts_with('(')
+                    || after.starts_with(' ')
+                {
+                    let arg = after
+                        .trim_start_matches([':', '(', ' '])
+                        .trim_end_matches(')')
+                        .trim()
+                        .to_string();
+                    return Some((tool.to_string(), arg));
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn execute_registered_tool(
+    store: &BrainStore,
+    tool: &str,
+    arg: &str,
+) -> (BrainToolStep, Vec<BrainMemory>) {
+    match tool {
+        "ltime" | "time" | "clock" => (run_ltime_tool().await, Vec::new()),
+        "kuake_list" | "kuake" => {
+            let path = if arg.is_empty() { "/" } else { arg };
+            (run_kuake_list(store, path).await, Vec::new())
+        }
+        "kuake_ocr" | "ocr" => {
+            let remote_path = if arg.starts_with('/') {
+                arg.to_string()
+            } else {
+                format!("/{arg}")
+            };
+            let Some(kuake_bin) = find_binary("kuake") else {
+                return (
+                    BrainToolStep {
+                        tool: "kuake_ocr".to_string(),
+                        action: format!("kuake download {remote_path}"),
+                        ok: false,
+                        output_preview: "未找到 kuake CLI".to_string(),
+                    },
+                    Vec::new(),
+                );
+            };
+            let tmp_dest = std::env::temp_dir().join("lilyco_kuake_ocr_target.png");
+            let mut dl_cmd = Command::new(kuake_bin);
+            dl_cmd.args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()]);
+            if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
+                dl_cmd.env("KUAKE_COOKIE", cookie);
+            }
+            let dl_ok = dl_cmd
+                .output()
+                .await
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if !dl_ok || !tmp_dest.is_file() {
+                return (
+                    BrainToolStep {
+                        tool: "kuake_ocr".to_string(),
+                        action: format!("kuake download {remote_path}"),
+                        ok: false,
+                        output_preview: "下载未成功（请确认 KUAKE_COOKIE 与文件路径）".to_string(),
+                    },
+                    Vec::new(),
+                );
+            }
+            let ocr_step = run_local_ocr(&tmp_dest).await;
+            let _ = tokio::fs::remove_file(&tmp_dest).await;
+            (ocr_step, Vec::new())
+        }
+        "clipboard_read" | "clipboard" => match crate::clipboard::read_os_clipboard() {
+            Ok(text) => (
+                BrainToolStep {
+                    tool: "clipboard_read".to_string(),
+                    action: "arboard::read".to_string(),
+                    ok: true,
+                    output_preview: text.chars().take(300).collect(),
+                },
+                Vec::new(),
+            ),
+            Err(e) => (
+                BrainToolStep {
+                    tool: "clipboard_read".to_string(),
+                    action: "arboard::read".to_string(),
+                    ok: false,
+                    output_preview: e.to_string(),
+                },
+                Vec::new(),
+            ),
+        },
+        "schedule_add" => {
+            let title = if arg.is_empty() { "未命名日程" } else { arg };
+            match store.add_schedule("待办", title) {
+                Ok(item) => (
+                    BrainToolStep {
+                        tool: "schedule_add".to_string(),
+                        action: format!("add_schedule({})", item.title),
+                        ok: true,
+                        output_preview: format!("已添加日程 #{}: {}", item.id, item.title),
+                    },
+                    Vec::new(),
+                ),
+                Err(e) => (
+                    BrainToolStep {
+                        tool: "schedule_add".to_string(),
+                        action: "add_schedule".to_string(),
+                        ok: false,
+                        output_preview: e.to_string(),
+                    },
+                    Vec::new(),
+                ),
+            }
+        }
+        "schedule_list" => match store.list_schedules() {
+            Ok(list) => {
+                let preview = if list.is_empty() {
+                    "当前暂无日程".to_string()
+                } else {
+                    list.iter()
+                        .take(8)
+                        .map(|s| format!("[{}] {}", s.time_slot, s.title))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                (
+                    BrainToolStep {
+                        tool: "schedule_list".to_string(),
+                        action: "list_schedules".to_string(),
+                        ok: true,
+                        output_preview: preview,
+                    },
+                    Vec::new(),
+                )
+            }
+            Err(e) => (
+                BrainToolStep {
+                    tool: "schedule_list".to_string(),
+                    action: "list_schedules".to_string(),
+                    ok: false,
+                    output_preview: e.to_string(),
+                },
+                Vec::new(),
+            ),
+        },
+        "memory_recall" => match store.recall(if arg.is_empty() { None } else { Some(arg) }, 5) {
+            Ok(mems) => {
+                let preview = if mems.is_empty() {
+                    "未检索到相关历史记忆".to_string()
+                } else {
+                    mems.iter()
+                        .map(|m| format!("[{}] {}", m.title, m.content.chars().take(100).collect::<String>()))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                (
+                    BrainToolStep {
+                        tool: "memory_recall".to_string(),
+                        action: format!("recall({arg})"),
+                        ok: true,
+                        output_preview: preview,
+                    },
+                    mems,
+                )
+            }
+            Err(e) => (
+                BrainToolStep {
+                    tool: "memory_recall".to_string(),
+                    action: format!("recall({arg})"),
+                    ok: false,
+                    output_preview: e.to_string(),
+                },
+                Vec::new(),
+            ),
+        },
+        other => (
+            BrainToolStep {
+                tool: other.to_string(),
+                action: format!("{other}({arg})"),
+                ok: false,
+                output_preview: format!("未知工具 `{other}`"),
+            },
+            Vec::new(),
+        ),
+    }
 }
 
 pub async fn run_brain_agent(
@@ -967,180 +1258,65 @@ pub async fn run_brain_agent(
         .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string());
 
     let mut steps: Vec<BrainToolStep> = Vec::new();
-    let mut context_parts: Vec<String> = Vec::new();
+    let mut recalled: Vec<BrainMemory> = Vec::new();
 
-    // 1. Human-Brain Associative Recall (SQLite FTS5 / TursoDB)
-    let keyword = prompt
-        .replace("帮我看看", "")
-        .replace("夸克网盘", "")
-        .replace("夸克", "")
-        .replace("找一下", "")
-        .replace("我的", "")
-        .trim()
-        .to_string();
-    let recalled = store.recall(
-        if keyword.chars().count() >= 2 {
-            Some(&keyword)
-        } else {
-            None
-        },
-        5,
-    )?;
-    if !recalled.is_empty() {
-        context_parts.push(format!(
-            "大脑历史记忆命中 {} 条：{}",
-            recalled.len(),
-            recalled
+    // Turn 1: Let the LLM itself decide whether to invoke a registered Lilyco tool (`CALL: tool arg`)
+    let turn1 = call_minicpm_messages(&endpoint, &model, TOOL_CATALOG_PROMPT, prompt, 96).await;
+
+    let (reply, used_minicpm) = match turn1 {
+        Some(raw) => {
+            if let Some((tool_name, arg)) = parse_tool_call(&raw) {
+                let (step, mems) = execute_registered_tool(store, &tool_name, &arg).await;
+                if !mems.is_empty() {
+                    recalled = mems;
+                }
+                let obs = format!("工具 {} 执行结果：{}", step.tool, step.output_preview);
+                steps.push(step);
+                // Turn 2: Feed real tool Observation back to the LLM to synthesize final reply
+                let final_reply = call_minicpm(&endpoint, &model, prompt, &obs)
+                    .await
+                    .filter(|s| {
+                        s != prompt
+                            && !s
+                                .trim_end_matches(['？', '?'])
+                                .eq(prompt.trim_end_matches(['？', '?']))
+                    })
+                    .unwrap_or(obs);
+                (final_reply, true)
+            } else {
+                (raw, true)
+            }
+        }
+        None => (
+            format!(
+                "内嵌 llama.cpp / MiniCPM 服务未响应（{endpoint}），请先确认已下载 GGUF 并启动 `desk-llm`。"
+            ),
+            false,
+        ),
+    };
+
+    // Persist interaction into Human-Brain Memory (SQLite FTS5 + optional TursoDB)
+    let source_tool = steps.first().map(|s| s.tool.as_str()).unwrap_or("minicpm");
+    let mem_content = if steps.is_empty() {
+        format!("问：{prompt}\n答：{reply}")
+    } else {
+        format!(
+            "问：{prompt}\n工具：{}\n答：{reply}",
+            steps
                 .iter()
-                .map(|m| format!("[{}] {}", m.title, m.content.chars().take(120).collect::<String>()))
+                .map(|s| format!("[{}] {}", s.tool, s.output_preview))
                 .collect::<Vec<_>>()
                 .join(" | ")
-        ));
-    }
-
-    // 2. Ecosystem Tool Orchestration: Kuake Cloud Drive + OCR
-    let wants_kuake = prompt.contains("夸克")
-        || prompt.to_lowercase().contains("kuake")
-        || prompt.contains("网盘")
-        || prompt.contains("营业执照");
-    if wants_kuake {
-        let list_step = run_kuake_list(store, "/").await;
-        context_parts.push(format!("kuake list / => {}", list_step.output_preview));
-        // If output contains a matching image file line, try downloading & OCR
-        let maybe_img = list_step
-            .output_preview
-            .lines()
-            .find(|l| {
-                let low = l.to_lowercase();
-                (low.contains(".png") || low.contains(".jpg") || low.contains(".jpeg"))
-                    && (keyword.is_empty() || l.contains(&keyword) || l.contains("营业执照"))
-            })
-            .map(str::trim)
-            .map(str::to_string);
-        steps.push(list_step);
-
-        if let (Some(img_line), Some(kuake_bin)) = (maybe_img, find_binary("kuake")) {
-            let remote_path = if img_line.starts_with('/') {
-                img_line.clone()
-            } else {
-                format!("/{}", img_line.split_whitespace().last().unwrap_or(&img_line))
-            };
-            let tmp_dest = std::env::temp_dir().join("lilyco_kuake_ocr_target.png");
-            let mut dl_cmd = Command::new(kuake_bin);
-            dl_cmd.args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()]);
-            if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
-                dl_cmd.env("KUAKE_COOKIE", cookie);
-            }
-            let dl_ok = dl_cmd
-                .output()
-                .await
-                .map(|o| o.status.success())
-                .unwrap_or(false);
-            steps.push(BrainToolStep {
-                tool: "kuake".to_string(),
-                action: format!("kuake download {remote_path}"),
-                ok: dl_ok,
-                output_preview: if dl_ok {
-                    format!("已下载到临时目录 {}", tmp_dest.display())
-                } else {
-                    "下载未成功（请确认 KUAKE_COOKIE 权限）".to_string()
-                },
-            });
-            if dl_ok && tmp_dest.is_file() {
-                let ocr_step = run_local_ocr(&tmp_dest).await;
-                context_parts.push(format!("OCR 识别结果 => {}", ocr_step.output_preview));
-                steps.push(ocr_step);
-                let _ = tokio::fs::remove_file(&tmp_dest).await;
-            }
-        }
-    }
-
-    // 3. Daily Schedule Extraction
-    let wants_schedule = prompt.contains("安排")
-        || prompt.contains("日程")
-        || prompt.contains("提醒")
-        || prompt.contains("待办");
-    if wants_schedule {
-        let time_slot = if prompt.contains("明天") {
-            "明天"
-        } else if prompt.contains("下午") {
-            "今天 下午"
-        } else if prompt.contains("晚上") {
-            "今天 晚上"
-        } else {
-            "今日待办"
-        };
-        if let Ok(item) = store.add_schedule(time_slot, prompt) {
-            steps.push(BrainToolStep {
-                tool: "schedule".to_string(),
-                action: format!("add_schedule({})", item.time_slot),
-                ok: true,
-                output_preview: format!("已加入日程 #{}: [{}] {}", item.id, item.time_slot, item.title),
-            });
-            context_parts.push(format!("已记录日程：[{}] {}", item.time_slot, item.title));
-        }
-    }
-
-    // 4. Persist this interaction into Human-Brain Memory (SQLite FTS5 + optional TursoDB)
-    let summary_content = if context_parts.is_empty() {
-        format!("用户指令：{prompt}")
-    } else {
-        context_parts.join("\n")
+        )
     };
-    let source_tool = steps
-        .first()
-        .map(|s| s.tool.as_str())
-        .unwrap_or("brain");
     let saved = store.add_memory(
-        if wants_kuake {
-            "kuake"
-        } else if wants_schedule {
-            "schedule"
-        } else {
-            "episodic"
-        },
+        if steps.is_empty() { "episodic" } else { source_tool },
         &prompt.chars().take(48).collect::<String>(),
-        &summary_content,
-        if wants_kuake {
-            "kuake,ocr,网盘"
-        } else if wants_schedule {
-            "日程,安排"
-        } else {
-            "对话,记忆"
-        },
+        &mem_content,
+        source_tool,
         source_tool,
     )?;
     sync_memory_to_turso(store, &saved).await;
-
-    // 5. Synthesize via local MiniCPM if online, otherwise crisp deterministic summary
-    let (reply, used_minicpm) =
-        if let Some(llm_reply) = call_minicpm(&endpoint, &model, prompt, &summary_content).await {
-            (llm_reply, true)
-        } else {
-            let mut lines = Vec::new();
-            if !steps.is_empty() {
-                for s in &steps {
-                    lines.push(format!(
-                        "• [{}] {} → {}",
-                        s.tool,
-                        if s.ok { "成功" } else { "提示" },
-                        s.output_preview
-                    ));
-                }
-            } else if !recalled.is_empty() {
-                lines.push(format!("从仿人脑索引中为你召回了 {} 条相关记忆：", recalled.len()));
-                for m in &recalled {
-                    lines.push(format!("• [{}] {}", m.title, m.content.chars().take(120).collect::<String>()));
-                }
-            } else {
-                lines.push("已记录到仿人脑记忆索引（SQLite FTS5 / TursoDB 兼容）。".to_string());
-            }
-            lines.push(format!(
-                "（端侧 MiniCPM `{model}` 未检测到运行中，已由本地工具编排器直接执行并写入记忆 #{}；启动 `ollama run {model}` 即可无缝切换小模型自然对话。）",
-                saved.id
-            ));
-            (lines.join("\n"), false)
-        };
 
     Ok(BrainChatResponse {
         reply,

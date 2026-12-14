@@ -44,9 +44,11 @@ import {
   runChsrcMirror,
   savePetBehavior,
   searchArknightsOperators,
+  sendBrainChat,
   sendKeystroke,
   syncOsClipboard,
   toggleClipboardPin,
+  triggerAmbientCompanion,
 } from "./api/client";
 import "@lyco-team/lilyco-ui/openui.css";
 import {
@@ -129,7 +131,39 @@ export function App() {
   const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
   const [customSpineFiles, setCustomSpineFiles] = useState<FileList | null>(null);
   const [overlayBarVisible, setOverlayBarVisible] = useState(false);
+  const [overlayChatOpen, setOverlayChatOpen] = useState(false);
+  const [overlayChatInput, setOverlayChatInput] = useState("");
+  const [overlayBubble, setOverlayBubble] = useState<string | null>(null);
+  const [overlayVoiceEnabled, setOverlayVoiceEnabled] = useState(true);
   const overlayBarTimerRef = React.useRef<number | null>(null);
+  const overlayBubbleTimerRef = React.useRef<number | null>(null);
+
+  const speakLine = useCallback(
+    (text: string) => {
+      if (!overlayVoiceEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
+      window.speechSynthesis.cancel();
+      const utt = new SpeechSynthesisUtterance(text);
+      utt.lang = "zh-CN";
+      utt.rate = 1.05;
+      utt.pitch = 1.15;
+      window.speechSynthesis.speak(utt);
+    },
+    [overlayVoiceEnabled]
+  );
+
+  const showBubble = useCallback(
+    (text: string, speak = true) => {
+      setOverlayBubble(text);
+      if (speak) speakLine(text);
+      if (overlayBubbleTimerRef.current) window.clearTimeout(overlayBubbleTimerRef.current);
+      overlayBubbleTimerRef.current = window.setTimeout(() => {
+        setOverlayBubble(null);
+      }, 7000);
+    },
+    [speakLine]
+  );
 
   const flashOverlayBar = useCallback(() => {
     setOverlayBarVisible(true);
@@ -138,6 +172,30 @@ export function App() {
       setOverlayBarVisible(false);
     }, 3500);
   }, []);
+
+  // Event-driven autonomous MiniCPM companion care (every 4 minutes in overlay mode)
+  useEffect(() => {
+    if (!isOverlayMode) return;
+    const runCare = async (trigger: string) => {
+      try {
+        const opName = operators.find((o) => o.id === activeOperator)?.name_zh ?? "阿米娅";
+        const res = await triggerAmbientCompanion({
+          operator_id: activeOperator,
+          operator_name: opName,
+          trigger,
+        });
+        showBubble(res.bubble_text, true);
+      } catch {
+        /* ignore offline */
+      }
+    };
+    const initTimer = window.setTimeout(() => void runCare("timer"), 12000);
+    const loop = window.setInterval(() => void runCare("timer"), 240_000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(loop);
+    };
+  }, [isOverlayMode, activeOperator, operators, showBubble]);
 
   // Live2DViewerEX Behavior & Global Hook
   const [behavior, setBehavior] = useState<PetBehaviorConfig>(DEFAULT_BEHAVIOR);
@@ -511,11 +569,11 @@ export function App() {
       <div
         className="relative flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent select-none"
         onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
+          if ((e.target as HTMLElement).closest("button, form, input")) return;
           ipc?.postMessage("drag");
         }}
         onClick={(e) => {
-          if ((e.target as HTMLElement).closest("button")) {
+          if ((e.target as HTMLElement).closest("button, form, input")) {
             flashOverlayBar();
             return;
           }
@@ -524,8 +582,10 @@ export function App() {
         }}
       >
         <div
-          className={`absolute top-2 right-2 left-2 z-20 flex items-center justify-between gap-1 rounded-full bg-[#171717]/80 px-2.5 py-1 text-[11px] text-[#ececec] backdrop-blur transition-opacity duration-300 ${
-            overlayBarVisible ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+          className={`absolute top-2 right-2 left-2 z-20 flex items-center justify-between gap-1 rounded-full bg-[#171717]/85 px-2.5 py-1 text-[11px] text-[#ececec] backdrop-blur transition-opacity duration-300 ${
+            overlayBarVisible || overlayChatOpen
+              ? "pointer-events-auto opacity-100"
+              : "pointer-events-none opacity-0"
           }`}
         >
           <div className="flex items-center gap-1 overflow-x-auto">
@@ -536,7 +596,7 @@ export function App() {
                   { id: "char_350_surtr", name_zh: "史尔特尔" },
                 ]
             )
-              .slice(0, 4)
+              .slice(0, 3)
               .map((op) => (
                 <button
                   key={op.id}
@@ -553,6 +613,24 @@ export function App() {
               ))}
           </div>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              title="和阿米娅聊天 (MiniCPM)"
+              onClick={() => setOverlayChatOpen((o) => !o)}
+              className={`rounded-full px-1.5 py-0.5 ${
+                overlayChatOpen ? "bg-[#ececec] text-[#171717]" : "bg-[#2a2a2a] hover:bg-[#3a3a3a]"
+              }`}
+            >
+              💬
+            </button>
+            <button
+              type="button"
+              title="切换语音播报"
+              onClick={() => setOverlayVoiceEnabled((v) => !v)}
+              className="rounded-full bg-[#2a2a2a] px-1.5 py-0.5 hover:bg-[#3a3a3a]"
+            >
+              {overlayVoiceEnabled ? "🔊" : "🔇"}
+            </button>
             <button
               type="button"
               title="置顶切换"
@@ -574,6 +652,46 @@ export function App() {
             </button>
           </div>
         </div>
+
+        {/* Speech bubble above pet */}
+        {overlayBubble && (
+          <div className="pointer-events-none absolute top-11 right-3 left-3 z-20 rounded-2xl border border-white/15 bg-[#171717]/88 px-3 py-2 text-center text-xs leading-relaxed text-[#ececec] shadow-lg backdrop-blur">
+            {overlayBubble}
+          </div>
+        )}
+
+        {/* Inline MiniCPM chat drawer right on the floating pet */}
+        {overlayChatOpen && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const q = overlayChatInput.trim();
+              if (!q) return;
+              setOverlayChatInput("");
+              showBubble("思考中...", false);
+              try {
+                const res = await sendBrainChat(q);
+                showBubble(res.reply, true);
+              } catch (err) {
+                showBubble(String(err), false);
+              }
+            }}
+            className="absolute right-3 bottom-2 left-3 z-30 flex items-center gap-1.5 rounded-full border border-white/20 bg-[#171717]/90 py-1 pr-1.5 pl-3 text-xs text-[#ececec] shadow-xl backdrop-blur"
+          >
+            <input
+              value={overlayChatInput}
+              onChange={(e) => setOverlayChatInput(e.target.value)}
+              placeholder="对阿米娅说点什么..."
+              className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none placeholder:text-[#9a9a9a]"
+            />
+            <button
+              type="submit"
+              className="rounded-full bg-[#ececec] px-2.5 py-1 text-[11px] font-semibold text-[#171717]"
+            >
+              发
+            </button>
+          </form>
+        )}
 
         <SpinePetCanvas
           arknightsId={activeOperator}

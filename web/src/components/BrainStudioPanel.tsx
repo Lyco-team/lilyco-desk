@@ -12,9 +12,11 @@ import {
   fetchBrainStatus,
   fetchSecretsStatus,
   launchEmbeddedLlama,
+  openKuakeLogin,
   saveBrainSecrets,
   sendBrainChat,
   toggleBrainSchedule,
+  triggerAmbientCompanion,
 } from "../api/client";
 import { Callout, DotMatrixLoader } from "@lyco-team/lilyco-ui/openui";
 
@@ -220,6 +222,55 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                 className="moji-pill-btn px-3 py-1 text-xs font-medium"
               >
                 {secrets?.gguf_downloaded ? "✓ GGUF 模型已就绪" : "↓ 一键下载 MiniCPM4-0.5B"}
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setVaultToast(null);
+                  try {
+                    await openKuakeLogin();
+                    setVaultToast("已调用浏览器打开夸克网盘登录页，登录后粘贴 Cookie 即可！");
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  }
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                🌐 打开夸克登录页
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setLlmBusy("MiniCPM 正在感知当前时间与活跃应用...");
+                  setVaultToast(null);
+                  try {
+                    const res = await triggerAmbientCompanion({
+                      operator_id: "char_002_amiya",
+                      operator_name: "阿米娅",
+                      trigger: "manual",
+                    });
+                    setVaultToast(
+                      `[${res.context.local_time} · ${res.context.inferred_activity} · ${res.voice_key}${res.used_minicpm ? " · MiniCPM" : ""}] ${res.bubble_text}`
+                    );
+                    if ("speechSynthesis" in window) {
+                      window.speechSynthesis.cancel();
+                      const utt = new SpeechSynthesisUtterance(res.bubble_text);
+                      utt.lang = "zh-CN";
+                      utt.rate = 1.05;
+                      utt.pitch = 1.15;
+                      window.speechSynthesis.speak(utt);
+                    }
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  } finally {
+                    setLlmBusy(null);
+                  }
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                ✨ 事件感知 + 语音播报
               </button>
               <button
                 type="button"

@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux desktop headers (xcap / arboard)
-        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libclang-dev pkg-config clang
+        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libclang-dev pkg-config clang
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

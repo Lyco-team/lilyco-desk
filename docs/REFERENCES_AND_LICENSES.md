@@ -18,6 +18,8 @@
 | **GitHub / Steam 直连加速** | [BeyondDimension/SteamTools](https://github.com/BeyondDimension/SteamTools) (Watt Toolkit) | 28,276 | 2026-12-13 | **GPL-3.0** | **参考 SNI/优选 IP 原理，独立网络诊断插件**：提供合法的 GitHub/Steam 节点测速与本地 Hosts/代理助手，不抄 GPL 代码 |
 | **Steam 桌宠与创意工坊标杆** | [LorisYounger/VPet](https://github.com/LorisYounger/VPet) | 7,374 | 2026-12-12 | **Apache-2.0** | **参考产品与创意工坊设计**：数值循环、陪伴反馈、Steam Workshop 目录规范与 Mod 打包标准 |
 | **Spine 3.8 桌宠参考** | [isHarryh/Ark-Pets](https://github.com/isHarryh/Ark-Pets) | 1,186 | 2026-12-12 | **GPL-3.0** | **仅参考 Spine 3.8 桌宠交互状态机**；渲染层直接复用我们自己在 `lilyco-arena` 已验证的 Spine 3.8/4.2 双引擎 |
+| **进程内 TTS/ASR 语音栈** | [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | 16,620 | 2026-12-14 | **Apache-2.0** | **动态库 ABI 调用**：纯 Rust 经 `libloading` dlopen 调用 `libsherpa-onnx-c-api.so`（不混入其源码）；模型 Kokoro-82M v1.1-zh（Apache-2.0）、ZipVoice（Apache-2.0）为用户本机可选模型 |
+| **中文语音识别 (ASR)** | [QwenAudio/SenseVoice](https://github.com/QwenAudio/SenseVoice) | 9,925 | 2026-12-14 | **MIT** | 通过 sherpa-onnx 调用 SenseVoiceSmall int8 ONNX，用于「听力」转写与方舟语音参考自动学习 |
 
 ---
 

@@ -41,8 +41,11 @@ use desk_tools::{
     },
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
     tts::{
-        check_tts_status, launch_zonos3_low_priority, stop_zonos3_server, synthesize_tts_audio,
-        TtsSpeakRequest, TtsStatus,
+        check_tts_status, launch_zonos3_low_priority, learn_voice_reference, reference_status,
+        sherpa_diagnostics, stop_zonos3_server, synthesize_tts_audio, synthesize_tts_with_meta,
+        transcribe_url, transcribe_wav_base64, AsrTranscript, AsrTranscribeRequest, AsrUrlRequest,
+        LearnVoiceRequest, LearnVoiceResp, ReferenceSampleInfo, ReferenceStatus, TtsSpeakMeta, TtsSpeakRequest,
+        TtsStatus,
     },
 };
 use futures_util::{SinkExt, StreamExt};
@@ -223,6 +226,12 @@ struct OkResponse {
         post_tts_speak,
         post_tts_zonos_launch,
         post_tts_zonos_stop,
+        post_tts_speak_meta,
+        get_tts_reference,
+        post_tts_reference_learn,
+        get_asr_status,
+        post_asr_transcribe,
+        post_asr_transcribe_url,
         post_kuake_login
     ),
     components(schemas(
@@ -277,6 +286,14 @@ struct OkResponse {
         UnifiedAiManifest,
         TtsStatus,
         TtsSpeakRequest,
+        TtsSpeakMeta,
+        ReferenceStatus,
+        ReferenceSampleInfo,
+        LearnVoiceRequest,
+        LearnVoiceResp,
+        AsrTranscribeRequest,
+        AsrUrlRequest,
+        AsrTranscript,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -1213,6 +1230,103 @@ async fn post_tts_zonos_stop() -> impl IntoResponse {
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/tts/diagnostics",
+    responses((status = 200, description = "sherpa-onnx dlopen runtime, model folders & paths"))
+)]
+async fn get_tts_diagnostics() -> impl IntoResponse {
+    Json(sherpa_diagnostics())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tts/speak/meta",
+    request_body = TtsSpeakRequest,
+    responses((status = 200, body = TtsSpeakMeta), (status = 400, body = ApiErrorBody), (status = 503, body = ApiErrorBody))
+)]
+async fn post_tts_speak_meta(Json(req): Json<TtsSpeakRequest>) -> impl IntoResponse {
+    match synthesize_tts_with_meta(&req).await {
+        Ok(meta) => Json(meta).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/tts/reference",
+    params(("char_id" = Option<String>, Query, description = "明日方舟干员 ID，如 char_002_amiya")),
+    responses((status = 200, body = ReferenceStatus))
+)]
+async fn get_tts_reference(Query(q): Query<TtsReferenceQuery>) -> impl IntoResponse {
+    Json(reference_status(q.char_id.as_deref()))
+}
+
+#[derive(Debug, Deserialize)]
+struct TtsReferenceQuery {
+    char_id: Option<String>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tts/reference/learn",
+    request_body = LearnVoiceRequest,
+    responses((status = 200, body = LearnVoiceResp), (status = 400, body = ApiErrorBody), (status = 503, body = ApiErrorBody))
+)]
+async fn post_tts_reference_learn(Json(req): Json<LearnVoiceRequest>) -> impl IntoResponse {
+    match learn_voice_reference(&req).await {
+        Ok(resp) => Json(resp).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/asr/status",
+    responses((status = 200, description = "SenseVoice ASR availability"))
+)]
+async fn get_asr_status() -> impl IntoResponse {
+    let diag = sherpa_diagnostics();
+    Json(serde_json::json!({
+        "installed": diag["sensevoice_installed"],
+        "runtime_available": diag["runtime_available"],
+        "model": diag["sensevoice_dir"],
+        "engine": "SenseVoiceSmall-int8 (sherpa-onnx in-process, zh/yue/en/ja/ko + ITN + emotion)"
+    }))
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/asr/transcribe",
+    request_body = AsrTranscribeRequest,
+    responses((status = 200, body = AsrTranscript), (status = 400, body = ApiErrorBody), (status = 503, body = ApiErrorBody))
+)]
+async fn post_asr_transcribe(Json(req): Json<AsrTranscribeRequest>) -> impl IntoResponse {
+    match transcribe_wav_base64(
+        &req.wav_base64,
+        req.language.as_deref(),
+        req.filename.as_deref(),
+    )
+    .await
+    {
+        Ok(t) => Json(t).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/asr/transcribe-url",
+    request_body = AsrUrlRequest,
+    responses((status = 200, body = AsrTranscript), (status = 400, body = ApiErrorBody), (status = 503, body = ApiErrorBody))
+)]
+async fn post_asr_transcribe_url(Json(req): Json<AsrUrlRequest>) -> impl IntoResponse {
+    match transcribe_url(&req.url, req.language.as_deref()).await {
+        Ok(t) => Json(t).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
     post,
     path = "/api/tools/kuake/login",
     responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
@@ -1276,6 +1390,13 @@ fn build_router(state: AppState) -> Router {
         .route("/api/tts/speak", post(post_tts_speak))
         .route("/api/tts/zonos/launch", post(post_tts_zonos_launch))
         .route("/api/tts/zonos/stop", post(post_tts_zonos_stop))
+        .route("/api/tts/diagnostics", get(get_tts_diagnostics))
+        .route("/api/tts/speak/meta", post(post_tts_speak_meta))
+        .route("/api/tts/reference", get(get_tts_reference))
+        .route("/api/tts/reference/learn", post(post_tts_reference_learn))
+        .route("/api/asr/status", get(get_asr_status))
+        .route("/api/asr/transcribe", post(post_asr_transcribe))
+        .route("/api/asr/transcribe-url", post(post_asr_transcribe_url))
         .route("/api/tools/kuake/login", post(post_kuake_login))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))

@@ -20,6 +20,7 @@ import {
   ProviderManifestSummary,
   SecretsStatus,
   TtsStatus,
+  learnVoiceReference,
   downloadMiniCpmGguf,
   fetchAiProviders,
   fetchBrainMemories,
@@ -97,6 +98,8 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [profiles, setProfiles] = useState<ProfileEntry[]>([]);
   const [providers, setProviders] = useState<ProviderManifestSummary[]>([]);
   const [ttsStatus, setTtsStatus] = useState<TtsStatus | null>(null);
+  const [voiceLearnBusy, setVoiceLearnBusy] = useState<string | null>(null);
+  const [voiceLearnedText, setVoiceLearnedText] = useState<string | null>(null);
   const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
   const [activePrompt, setActivePrompt] = useState("");
   const [humanTools, setHumanTools] = useState<string[]>([
@@ -493,7 +496,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     if (ttsStatus?.zonos_online) {
                       await stopZonosTts();
                       await reloadAll(memQuery);
-                      setVaultToast("ZONOS3-Mini TTS 已休眠释放内存，已切回零占用浏览器语音兜底");
+                      setVaultToast("ZONOS3-Mini TTS 已休眠释放内存，已切回进程内 Kokoro-82M 中文语音");
                     } else {
                       await launchZonosTts();
                       window.setTimeout(() => void reloadAll(memQuery), 1500);
@@ -508,7 +511,41 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               >
                 {ttsStatus?.zonos_online
                   ? "🔊 ZONOS3 0.1B TTS 在线 (点击休眠)"
-                  : "🔊 试听 / 启动 ZONOS3 TTS"}
+                  : ttsStatus?.local_tts_installed
+                    ? "🔊 试听 Kokoro 82M 中文 TTS (进程内)"
+                    : "🔊 试听 / 启动 ZONOS3 TTS"}
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy !== null || voiceLearnBusy !== null}
+                onClick={async () => {
+                  setVoiceLearnBusy("正在从 PRTS 下载阿米娅中文语音 + SenseVoice 自动转写...");
+                  setVaultToast(null);
+                  try {
+                    const resp = await learnVoiceReference({
+                      char_id: ttsStatus?.reference_char_id ?? "char_002_amiya",
+                      lang: "cn",
+                      clips: [1, 2, 3],
+                      limit: 3,
+                    });
+                    setVoiceLearnedText(
+                      `${resp.char_id} · 参考「${resp.reference_text}」 (${resp.clips.length} 段，自动转写 ${resp.transcribed}/${resp.downloaded})`
+                    );
+                    await reloadAll(memQuery);
+                    const mode = await speakWithTtsFallback("博士，晚上好。今天的任务已经全部完成了，一起去休息吧。", {
+                      backend: "zipvoice",
+                      charId: resp.char_id,
+                    });
+                    setVaultToast(`音色参考学习完成，已用 ${mode} 试听零样本克隆！`);
+                  } catch (e) {
+                    setVaultToast(String(e));
+                  } finally {
+                    setVoiceLearnBusy(null);
+                  }
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                🎙 学习方舟中文音色 (自动转写)
               </button>
               <button
                 type="button"
@@ -563,12 +600,8 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     );
                     if ("speechSynthesis" in window) {
                       window.speechSynthesis.cancel();
-                      const utt = new SpeechSynthesisUtterance(res.bubble_text);
-                      utt.lang = "zh-CN";
-                      utt.rate = 1.05;
-                      utt.pitch = 1.15;
-                      window.speechSynthesis.speak(utt);
                     }
+                    await speakWithTtsFallback(res.bubble_text);
                   } catch (e) {
                     setVaultToast(String(e));
                   } finally {
@@ -610,6 +643,29 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           )}
 
           {vaultToast && <Callout variant="info" title="推理与凭证状态" description={vaultToast} />}
+
+          {(voiceLearnBusy || voiceLearnedText || ttsStatus?.reference_source) && (
+            <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-inset)] p-3 text-[11px]">
+              <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[var(--moji-muted)]">
+                <span>🎙 端侧语音栈</span>
+                <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">
+                  {ttsStatus?.active_backend ?? "探测中"}
+                </span>
+                {ttsStatus?.local_tts_voices ? (
+                  <span>Kokoro {ttsStatus.local_tts_voices} 音色</span>
+                ) : null}
+                {ttsStatus?.asr_installed ? <span>SenseVoice ASR 就绪</span> : null}
+                {ttsStatus?.zipvoice_installed ? <span>ZipVoice 零样本克隆就绪</span> : null}
+              </div>
+              {voiceLearnBusy && <div className="text-[var(--moji-muted)]">{voiceLearnBusy}</div>}
+              {voiceLearnedText && <div className="text-emerald-600 dark:text-emerald-400">{voiceLearnedText}</div>}
+              {ttsStatus?.reference_source && (
+                <div className="text-[var(--moji-muted)]">
+                  当前方舟音色参考：{ttsStatus.reference_char_id} · {ttsStatus.reference_clips} 段 · {ttsStatus.reference_source}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="space-y-1 text-xs">

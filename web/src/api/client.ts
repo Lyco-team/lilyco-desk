@@ -549,12 +549,111 @@ export interface TtsStatus {
   tts_endpoint: string;
   active_backend: string;
   architecture_note: string;
+  local_runtime_available: boolean;
+  local_tts_installed: boolean;
+  local_tts_model: string;
+  local_tts_voices: number;
+  zipvoice_installed: boolean;
+  zipvoice_model: string;
+  asr_installed: boolean;
+  asr_model: string;
+  reference_char_id: string | null;
+  reference_clips: number;
+  reference_source: string | null;
+  norm_rules: string[];
+}
+
+export interface ReferenceSampleInfo {
+  char_id: string;
+  clip: string;
+  url: string;
+  local_path: string;
+  size_bytes: number;
+  duration_secs: number;
+  transcript: string;
+  language: string;
+  learned_at_unix: number;
+}
+
+export interface ReferenceStatus {
+  char_id: string | null;
+  clips: ReferenceSampleInfo[];
+  active_reference: string | null;
+  reference_text: string;
+  source: string;
+  source_url_template: string;
+  supported_languages: string[];
+}
+
+export interface LearnVoiceResp {
+  ok: boolean;
+  char_id: string;
+  lang: string;
+  downloaded: number;
+  transcribed: number;
+  skipped: number;
+  active_reference: string | null;
+  reference_text: string;
+  clips: ReferenceSampleInfo[];
+}
+
+export interface AsrTranscript {
+  text: string;
+  language: string;
+  emotion: string;
+  event: string;
+  duration_secs: number;
+  wall_secs: number;
+  rtf: number;
+  model: string;
 }
 
 export async function fetchTtsStatus(): Promise<TtsStatus> {
   const res = await fetch("/api/tts/status");
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as TtsStatus;
+}
+
+export async function fetchTtsReference(charId = "char_002_amiya"): Promise<ReferenceStatus> {
+  const res = await fetch(`/api/tts/reference?char_id=${encodeURIComponent(charId)}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ReferenceStatus;
+}
+
+export async function learnVoiceReference(req: {
+  char_id: string;
+  lang?: string;
+  clips?: number[];
+  limit?: number;
+  transcript?: string;
+}): Promise<LearnVoiceResp> {
+  const res = await fetch("/api/tts/reference/learn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(req),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as LearnVoiceResp;
+}
+
+export async function transcribeAudioBase64(
+  wavBase64: string,
+  language = "zh",
+  filename = "audio.wav"
+): Promise<AsrTranscript> {
+  const res = await fetch("/api/asr/transcribe", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ wav_base64: wavBase64, language, filename }),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+  return (await res.json()) as AsrTranscript;
 }
 
 export async function launchZonosTts(): Promise<void> {
@@ -582,31 +681,55 @@ export function stopAllTtsPlayback(): void {
   }
 }
 
+export interface SpeakTtsOptions {
+  backend?: "auto" | "kokoro" | "zipvoice" | "zonos" | "browser";
+  sid?: number;
+  charId?: string;
+  voice?: string;
+  speed?: number;
+}
+
 /**
- * Speak text via local Colibri-style ZONOS3-Mini GGML TTS (`/api/tts/speak`),
- * seamlessly falling back to browser Web Speech API when local neural TTS is offline.
+ * Speak text via local Colibri-style in-process sherpa-onnx TTS (`/api/tts/speak`:
+ * Kokoro-82M v1.1-zh / ZipVoice zero-shot clone / ZONOS3-Mini HTTP), seamlessly falling
+ * back to browser Web Speech API when local neural TTS is offline.
  */
-export async function speakWithTtsFallback(text: string): Promise<"zonos3" | "web-speech" | "none"> {
+export async function speakWithTtsFallback(
+  text: string,
+  opts: SpeakTtsOptions = {}
+): Promise<"kokoro" | "zipvoice" | "zonos3" | "web-speech" | "none"> {
   const clean = text.trim().slice(0, 320);
   if (!clean) return "none";
   stopAllTtsPlayback();
-  try {
-    const res = await fetch("/api/tts/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, voice: "amiya", language: "zh" }),
-    });
-    if (res.ok) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      activeTtsAudio = audio;
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
-      return "zonos3";
+  if (opts.backend !== "browser") {
+    try {
+      const res = await fetch("/api/tts/speak", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: clean,
+          voice: opts.voice ?? (opts.sid !== undefined ? String(opts.sid) : "amiya"),
+          language: "zh",
+          backend: opts.backend ?? "auto",
+          sid: opts.sid,
+          char_id: opts.charId,
+          speed: opts.speed,
+        }),
+      });
+      if (res.ok) {
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        activeTtsAudio = audio;
+        audio.onended = () => URL.revokeObjectURL(url);
+        await audio.play();
+        return opts.backend === "zipvoice" || (opts.backend === "auto" && !!opts.charId)
+          ? "zipvoice"
+          : "kokoro";
+      }
+    } catch {
+      /* fall through to browser speech synthesis */
     }
-  } catch {
-    /* fall through to browser speech synthesis */
   }
   if (typeof window !== "undefined" && "speechSynthesis" in window) {
     const utt = new SpeechSynthesisUtterance(clean);

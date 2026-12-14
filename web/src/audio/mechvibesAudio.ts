@@ -7,16 +7,62 @@ interface LoadedPack {
   multiBuffers: Map<string, AudioBuffer>;
 }
 
+/** Authentic MechVibes scan-code map for QWERTY + modifiers + Backspace/Space/Enter */
+const LABEL_TO_SCANCODE: Record<string, string> = {
+  ESC: "1",
+  ESCAPE: "1",
+  BACKSPACE: "14",
+  TAB: "15",
+  Q: "16",
+  W: "17",
+  E: "18",
+  R: "19",
+  T: "20",
+  Y: "21",
+  U: "22",
+  I: "23",
+  O: "24",
+  P: "25",
+  ENTER: "28",
+  RETURN: "28",
+  A: "30",
+  S: "31",
+  D: "32",
+  F: "33",
+  G: "34",
+  H: "35",
+  J: "36",
+  K: "37",
+  L: "38",
+  Z: "44",
+  X: "45",
+  C: "46",
+  V: "47",
+  B: "48",
+  N: "49",
+  M: "50",
+  SPACE: "57",
+};
+
+export function labelToMechVibesCode(label: string, isMouse = false): string {
+  if (isMouse) return "1";
+  const upper = label.trim().toUpperCase().replace(/^KEY/, "");
+  if (LABEL_TO_SCANCODE[upper]) return LABEL_TO_SCANCODE[upper];
+  return String((upper.charCodeAt(0) % 26) + 16);
+}
+
 /**
  * 1:1 MechVibes & MechVibes++ real audio soundpack player:
  * - Supports `single` sprite-sheet `[start_ms, duration_ms]` (e.g. cherrymx-blue-pbt/sound.ogg)
  * - Supports `multi` per-key/mouse audio files with `"0" + code` Key-Up sounds (e.g. logi-g502)
- * - Zero-latency Web Audio synth fallback for custom/offline switches
+ * - Soft-limiting DynamicsCompressor + per-key cooldown to prevent repeat/clipping noise
  */
 class MechVibesAudio {
   private ctx: AudioContext | null = null;
+  private limiter: DynamicsCompressorNode | null = null;
   private packs = new Map<string, LoadedPack>();
   private loading = new Map<string, Promise<void>>();
+  private lastPlayedAt = new Map<string, number>();
   volume = 0.75;
 
   private ensureCtx(): AudioContext | null {
@@ -27,6 +73,13 @@ class MechVibesAudio {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!Ctor) return null;
       this.ctx = new Ctor();
+      this.limiter = this.ctx.createDynamicsCompressor();
+      this.limiter.threshold.value = -10;
+      this.limiter.knee.value = 12;
+      this.limiter.ratio.value = 8;
+      this.limiter.attack.value = 0.002;
+      this.limiter.release.value = 0.08;
+      this.limiter.connect(this.ctx.destination);
     }
     if (this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
@@ -91,17 +144,47 @@ class MechVibesAudio {
     const ctx = this.ensureCtx();
     if (!ctx) return;
 
+    // 32ms cooldown per key+phase prevents distorted buzzing on rapid repeats
+    const throttleKey = `${profile.id}:${phase}:${keyCode}`;
+    const nowMs = performance.now();
+    const prev = this.lastPlayedAt.get(throttleKey) ?? 0;
+    if (nowMs - prev < 32) return;
+    this.lastPlayedAt.set(throttleKey, nowMs);
+
+    const outNode = this.limiter ?? ctx.destination;
     const pack = this.packs.get(profile.id);
     if (pack) {
       const upKey = `0${keyCode}`;
+      if (phase === "up") {
+        // Only play Key-Up if the soundpack actually defines a Key-Up sample (`"0" + code`)
+        const upDef = pack.defines[upKey];
+        if (!upDef) return;
+        const gain = ctx.createGain();
+        gain.gain.value = this.volume * 0.65;
+        gain.connect(outNode);
+        if (typeof upDef === "string") {
+          const buf = pack.multiBuffers.get(upDef);
+          if (buf) {
+            const src = ctx.createBufferSource();
+            src.buffer = buf;
+            src.connect(gain);
+            src.start(0);
+          }
+        } else if (Array.isArray(upDef) && pack.singleBuffer) {
+          const src = ctx.createBufferSource();
+          src.buffer = pack.singleBuffer;
+          src.connect(gain);
+          src.start(0, upDef[0] / 1000, Math.max(0.03, upDef[1] / 1000));
+        }
+        return;
+      }
+
       const def =
-        phase === "up" && pack.defines[upKey]
-          ? pack.defines[upKey]
-          : pack.defines[keyCode] ?? Object.values(pack.defines).find((v) => v !== null);
+        pack.defines[keyCode] ?? Object.values(pack.defines).find((v) => v !== null);
 
       const gain = ctx.createGain();
-      gain.gain.value = phase === "up" ? this.volume * 0.65 : this.volume;
-      gain.connect(ctx.destination);
+      gain.gain.value = this.volume;
+      gain.connect(outNode);
 
       if (Array.isArray(def) && pack.singleBuffer) {
         const src = ctx.createBufferSource();
@@ -120,27 +203,23 @@ class MechVibesAudio {
           return;
         }
       }
-    } else if (profile.pack_url) {
-      void this.preloadPack(profile);
     }
 
-    // Crisp fallback synth
+    // Crisp WebAudio synth fallback (only on key down or explicit up)
+    if (phase === "up") return;
     const now = ctx.currentTime;
-    const freq = phase === "down" ? profile.down_freq_hz : profile.up_freq_hz;
-    const dur = phase === "down" ? 0.045 : 0.028;
     const osc = ctx.createOscillator();
-    osc.type = phase === "down" ? "triangle" : "sine";
-    osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(80, freq * 0.35), now + dur);
-
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime((phase === "down" ? 0.22 : 0.12) * this.volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(profile.down_freq_hz, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(120, profile.down_freq_hz * 0.35), now + 0.04);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.24 * this.volume, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(outNode);
     osc.start(now);
-    osc.stop(now + dur);
+    osc.stop(now + 0.055);
   }
 }
 

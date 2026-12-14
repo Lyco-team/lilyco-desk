@@ -604,6 +604,9 @@ fn spawn_global_input_hook(
     events_tx: broadcast::Sender<String>,
 ) {
     std::thread::spawn(move || {
+        let held_keys: Mutex<std::collections::HashSet<String>> =
+            Mutex::new(std::collections::HashSet::new());
+
         let callback = move |event: rdev::Event| {
             let (kind, label) = match event.event_type {
                 rdev::EventType::KeyPress(key) => ("key_down", format!("{key:?}")),
@@ -612,6 +615,23 @@ fn spawn_global_input_hook(
                 rdev::EventType::ButtonRelease(btn) => ("mouse_up", format!("{btn:?}")),
                 _ => return,
             };
+
+            // Filter OS auto-repeat while a key is held down (prevents Backspace noise flood!)
+            if kind == "key_down" {
+                let mut held = match held_keys.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                if !held.insert(label.clone()) {
+                    return;
+                }
+            } else if kind == "key_up" {
+                let mut held = match held_keys.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                held.remove(&label);
+            }
 
             let pet_snapshot = if kind == "key_down" || kind == "mouse_down" {
                 let mut guard = match pet.lock() {

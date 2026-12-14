@@ -39,7 +39,7 @@ import {
   DotMatrixLoader,
   ThemeProvider,
 } from "@lyco-team/lilyco-ui/openui";
-import { mechVibesAudio } from "./audio/mechvibesAudio";
+import { labelToMechVibesCode, mechVibesAudio } from "./audio/mechvibesAudio";
 import { PetEventSignal, SpinePetCanvas } from "./components/SpinePetCanvas";
 
 type TabId = "pet" | "clipboard" | "screenshot" | "tools";
@@ -161,7 +161,7 @@ export function App() {
       const profile = isMouse ? mouseProfile : activeSwitch;
       if (profile) {
         mechVibesAudio.volume = volume / 100;
-        mechVibesAudio.play(profile, phase, isMouse ? "1" : String((label.charCodeAt(0) % 45) + 1));
+        mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
       }
       if (phase === "down") {
         setEventSignal({ kind: "keystroke", nonce: Date.now() + Math.random() });
@@ -202,13 +202,11 @@ export function App() {
     };
 
     const onDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.repeat) return;
       const { label, isShortcut } = formatCombo(e);
       triggerInputEvent(label, "down", isShortcut, false);
     };
     const onUp = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       const { label, isShortcut } = formatCombo(e);
       triggerInputEvent(label, "up", isShortcut, false);
     };
@@ -312,16 +310,18 @@ export function App() {
             const phase: KeyPhase = msg.kind.endsWith("_up") ? "up" : "down";
             const label = (msg.label ?? "KEY").replace(/^Key/, "");
 
-            // Play global MechVibes++ sound (only once: dashboard or overlay)
-            if (behavior.global_sound && (!isMouse || mouseSfxEnabled)) {
+            // Play global MechVibes++ sound (overlay plays when active; dashboard skips if overlay owns audio)
+            const overlayAlive =
+              Number(localStorage.getItem("lilyco_overlay_hb") ?? "0") > Date.now() - 4000;
+            const shouldPlayAudio =
+              behavior.global_sound &&
+              (!isMouse || mouseSfxEnabled) &&
+              (isOverlayMode || !overlayAlive);
+            if (shouldPlayAudio) {
               const profile = isMouse ? mouseProfile : activeSwitch;
               if (profile) {
                 mechVibesAudio.volume = volume / 100;
-                mechVibesAudio.play(
-                  profile,
-                  phase,
-                  isMouse ? "1" : String((label.charCodeAt(0) % 45) + 1)
-                );
+                mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
               }
             }
             if (phase === "down") {
@@ -375,7 +375,11 @@ export function App() {
     document.documentElement.style.background = "transparent";
     document.body.style.background = "transparent";
     document.body.style.overflow = "hidden";
+    const beat = () => localStorage.setItem("lilyco_overlay_hb", String(Date.now()));
+    beat();
+    const hb = window.setInterval(beat, 2000);
     return () => {
+      window.clearInterval(hb);
       document.documentElement.style.background = "";
       document.body.style.background = "";
       document.body.style.overflow = "";

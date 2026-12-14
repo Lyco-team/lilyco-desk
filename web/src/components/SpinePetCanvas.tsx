@@ -12,9 +12,11 @@ import {
 import React, { useEffect, useRef, useState } from "react";
 
 interface SpinePetCanvasProps {
-  petId: "hero" | "spineboy";
+  arknightsId: string;
   pulseCount: number;
   customFiles: FileList | null;
+  transparent?: boolean;
+  onStatusChange?: (s: string) => void;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -28,16 +30,23 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
-  petId,
+  arknightsId,
   pulseCount,
   customFiles,
+  transparent = false,
+  onStatusChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pulseRef = useRef(0);
-  const [status, setStatus] = useState("Loading Spine 4.2...");
+  const [status, setStatus] = useState("Loading Arknights Spine 3.8...");
+
+  const updateStatus = (s: string) => {
+    setStatus(s);
+    onStatusChange?.(s);
+  };
 
   useEffect(() => {
-    if (pulseCount > 0) pulseRef.current = 14;
+    if (pulseCount > 0) pulseRef.current = 18;
   }, [pulseCount]);
 
   useEffect(() => {
@@ -48,37 +57,55 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
     let skeleton: any = null;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let state: any = null;
-    let runtime: "4.2" | "3.8" = "4.2";
-    let scale = petId === "hero" ? 0.42 : 0.24;
-    let idleAnim = "idle";
-    let reactAnim = petId === "hero" ? "attack" : "shoot";
+    let runtime: "4.2" | "3.8" = "3.8";
+    let scale = 0.56;
+    let idleAnim = "Relax";
+    let reactAnim = "Interact";
     let currentAnim = "";
 
-    const loadBuiltIn = async () => {
-      const base = `/spine/${petId}`;
-      const jsonFile = `${petId}-pro.json`;
-      const atlasFile = `${petId}.atlas`;
-      const [jRes, aRes, img] = await Promise.all([
-        fetch(`${base}/${jsonFile}`),
-        fetch(`${base}/${atlasFile}`),
-        loadImage(`${base}/${petId}.png`),
+    const loadArknights = async (charId: string) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const s38 = (window as unknown as { spine?: any }).spine;
+      if (!s38) {
+        throw new Error("spine-canvas-3.8.js runtime not loaded");
+      }
+      const base = `/api/arknights/assets/${encodeURIComponent(charId)}/${encodeURIComponent(charId)}`;
+      const [skelRes, atlasRes, img] = await Promise.all([
+        fetch(`${base}.skel`),
+        fetch(`${base}.atlas`),
+        loadImage(`${base}.png`),
       ]);
-      const jsonObj = await jRes.json();
-      const atlasText = await aRes.text();
-      const atlas = new TextureAtlas(atlasText);
-      for (const page of atlas.pages) page.setTexture(new CanvasTexture(img));
-      const skData = new SkeletonJson(new AtlasAttachmentLoader(atlas)).readSkeletonData(
-        jsonObj as string
-      );
-      skeleton = new Skeleton(skData);
+      if (!skelRes.ok || !atlasRes.ok) {
+        throw new Error(`Operator ${charId} not downloaded yet`);
+      }
+      const buf = new Uint8Array(await skelRes.arrayBuffer());
+      const atlasText = await atlasRes.text();
+      const atlas = new s38.TextureAtlas(atlasText, () => new s38.canvas.CanvasTexture(img));
+      const skData = new s38.SkeletonBinary(
+        new s38.AtlasAttachmentLoader(atlas)
+      ).readSkeletonData(buf);
+      const anims: string[] = skData.animations.map((a: { name: string }) => a.name);
+      idleAnim =
+        anims.find((a) => /^relax$/i.test(a)) ??
+        anims.find((a) => /^idle$/i.test(a)) ??
+        anims.find((a) => /relax|idle/i.test(a)) ??
+        anims[0] ??
+        "Idle";
+      reactAnim =
+        anims.find((a) => /^interact$/i.test(a)) ??
+        anims.find((a) => /^attack$/i.test(a)) ??
+        anims.find((a) => /interact|attack|skill|special/i.test(a)) ??
+        idleAnim;
+      skeleton = new s38.Skeleton(skData);
       skeleton.setToSetupPose();
-      const sd = new AnimationStateData(skData);
-      sd.defaultMix = 0.12;
-      state = new AnimationState(sd);
+      const sd = new s38.AnimationStateData(skData);
+      sd.defaultMix = 0.14;
+      state = new s38.AnimationState(sd);
       state.setAnimation(0, idleAnim, true);
       currentAnim = idleAnim;
-      runtime = "4.2";
-      setStatus(`Spine 4.2 · ${petId.toUpperCase()}`);
+      runtime = "3.8";
+      scale = transparent ? 0.62 : 0.56;
+      updateStatus(`Arknights Spine 3.8 · ${charId} (${idleAnim} / ${reactAnim})`);
     };
 
     const loadCustom = async (files: FileList) => {
@@ -86,7 +113,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       const skelOrJson = list.find((f) => /\.(skel(\.bytes)?|json)$/i.test(f.name));
       const atlasFile = list.find((f) => /\.atlas(\.txt)?$/i.test(f.name));
       const pngFile = list.find((f) => /\.png$/i.test(f.name));
-      if (!skelOrJson || !atlasFile || !pngFile) return loadBuiltIn();
+      if (!skelOrJson || !atlasFile || !pngFile) return loadArknights(arknightsId);
 
       const atlasText = await atlasFile.text();
       const url = URL.createObjectURL(pngFile);
@@ -103,8 +130,8 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
           new s38.AtlasAttachmentLoader(atlas)
         ).readSkeletonData(buf);
         const anims: string[] = skData.animations.map((a: { name: string }) => a.name);
-        idleAnim = anims.find((a) => /idle/i.test(a)) ?? anims[0] ?? "Idle";
-        reactAnim = anims.find((a) => /attack|skill/i.test(a)) ?? idleAnim;
+        idleAnim = anims.find((a) => /relax|idle/i.test(a)) ?? anims[0] ?? "Idle";
+        reactAnim = anims.find((a) => /interact|attack|skill/i.test(a)) ?? idleAnim;
         skeleton = new s38.Skeleton(skData);
         skeleton.setToSetupPose();
         const sd = new s38.AnimationStateData(skData);
@@ -113,8 +140,8 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         state.setAnimation(0, idleAnim, true);
         currentAnim = idleAnim;
         runtime = "3.8";
-        scale = 0.42;
-        setStatus(`Spine 3.8 Mod · ${skelOrJson.name}`);
+        scale = 0.56;
+        updateStatus(`Spine 3.8 Mod · ${skelOrJson.name}`);
       } else {
         const jsonObj = JSON.parse(await skelOrJson.text());
         const atlas = new TextureAtlas(atlasText);
@@ -133,8 +160,8 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         state.setAnimation(0, idleAnim, true);
         currentAnim = idleAnim;
         runtime = "4.2";
-        scale = 0.34;
-        setStatus(`Spine 4.2 Mod · ${skelOrJson.name}`);
+        scale = 0.36;
+        updateStatus(`Spine 4.2 Mod · ${skelOrJson.name}`);
       }
     };
 
@@ -143,10 +170,10 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         if (customFiles && customFiles.length > 0) {
           await loadCustom(customFiles);
         } else {
-          await loadBuiltIn();
+          await loadArknights(arknightsId);
         }
       } catch (e) {
-        if (!cancelled) setStatus(`Spine Error: ${String(e)}`);
+        if (!cancelled) updateStatus(`Spine Error: ${String(e)}`);
         return;
       }
 
@@ -162,57 +189,76 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       if (renderer38) renderer38.triangleRendering = true;
 
       let last = performance.now();
-      const loop = (now: number) => {
+
+      const tick = (now: number) => {
         if (cancelled) return;
         const dt = Math.min(0.05, (now - last) / 1000);
         last = now;
 
+        const targetAnim = pulseRef.current > 0 ? reactAnim : idleAnim;
+        if (pulseRef.current > 0) pulseRef.current -= 1;
+
+        if (targetAnim !== currentAnim && state) {
+          state.setAnimation(0, targetAnim, true);
+          currentAnim = targetAnim;
+        }
+
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        // Ground shadow
-        ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
-        ctx.beginPath();
-        ctx.ellipse(canvas.width * 0.5, canvas.height - 18, 46, 10, 0, 0, Math.PI * 2);
-        ctx.fill();
-
         if (skeleton && state) {
-          const desired = pulseRef.current > 0 ? reactAnim : idleAnim;
-          if (pulseRef.current > 0) pulseRef.current--;
-          if (currentAnim !== desired && skeleton.data.findAnimation(desired)) {
-            state.setAnimation(0, desired, desired === idleAnim);
-            currentAnim = desired;
-          }
           state.update(dt);
           state.apply(skeleton);
-          if (runtime === "3.8") skeleton.updateWorldTransform();
-          else skeleton.updateWorldTransform(Physics.update);
+          skeleton.x = 0;
+          skeleton.y = 0;
+          skeleton.scaleX = scale;
+          skeleton.scaleY = scale;
+          if (runtime === "4.2") {
+            skeleton.updateWorldTransform(Physics.update);
+          } else {
+            skeleton.updateWorldTransform();
+          }
 
           ctx.save();
-          ctx.translate(canvas.width * 0.5, canvas.height - 20);
-          ctx.scale(scale, -scale);
-          if (runtime === "3.8" && renderer38) renderer38.draw(skeleton);
-          else renderer42.draw(skeleton);
+          ctx.translate(canvas.width / 2, canvas.height - (transparent ? 36 : 26));
+          ctx.scale(1, -1);
+          if (runtime === "4.2") {
+            renderer42.draw(skeleton);
+          } else if (renderer38) {
+            renderer38.draw(skeleton);
+          }
           ctx.restore();
         }
 
-        rafId = requestAnimationFrame(loop);
+        rafId = requestAnimationFrame(tick);
       };
-      rafId = requestAnimationFrame(loop);
+
+      rafId = requestAnimationFrame(tick);
     };
 
     void boot();
     return () => {
       cancelled = true;
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [petId, customFiles]);
+  }, [arknightsId, customFiles, transparent]);
+
+  if (transparent) {
+    return (
+      <div className="relative flex h-full w-full items-center justify-center bg-transparent select-none">
+        <canvas ref={canvasRef} width={320} height={320} className="h-[300px] w-[300px]" />
+      </div>
+    );
+  }
 
   return (
-    <div className="relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-gradient-to-b from-slate-900 to-slate-950 p-2">
-      <span className="absolute top-2 left-2 rounded bg-slate-950/80 px-2 py-0.5 font-mono text-[10px] text-sky-300">
-        {status}
-      </span>
-      <canvas ref={canvasRef} width={320} height={190} className="h-[175px] w-full max-w-[320px]" />
+    <div className="relative flex flex-col items-center">
+      <canvas
+        ref={canvasRef}
+        width={340}
+        height={250}
+        className="h-[230px] w-full max-w-[340px] rounded-xl bg-gradient-to-b from-slate-900/70 to-slate-950/90"
+      />
+      <span className="mt-1.5 font-mono text-[11px] text-sky-300">{status}</span>
     </div>
   );
 };

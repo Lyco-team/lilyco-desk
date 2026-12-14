@@ -6,3 +6,4 @@ target/
 *.db-*
 .DS_Store
 .vite/
+local_ark_cache/

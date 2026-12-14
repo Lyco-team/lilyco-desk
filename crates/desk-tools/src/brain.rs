@@ -202,6 +202,10 @@ impl BrainStore {
                 description TEXT NOT NULL,
                 endpoint_or_cmd TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS brain_profile (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             ",
         )
         .map_err(|e| DeskError::Storage {
@@ -519,6 +523,44 @@ impl BrainStore {
         })?;
         Ok(())
     }
+
+    pub fn set_profile(&self, key: &str, value: &str) -> Result<(), DeskError> {
+        let k = key.trim();
+        let v = value.trim();
+        if k.is_empty() || v.is_empty() {
+            return Err(DeskError::InvalidInput {
+                field: "profile".to_string(),
+                reason: "请提供 key=value 格式的用户信息".to_string(),
+            });
+        }
+        let conn = self.conn.lock().map_err(|_| DeskError::Storage {
+            reason: "brain db lock poisoned".to_string(),
+        })?;
+        conn.execute(
+            "INSERT INTO brain_profile (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![k, v],
+        )
+        .map_err(|e| DeskError::Storage {
+            reason: format!("upsert profile: {e}"),
+        })?;
+        Ok(())
+    }
+
+    pub fn list_profile(&self) -> Vec<(String, String)> {
+        let Ok(conn) = self.conn.lock() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM brain_profile ORDER BY key ASC") {
+            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+                for pair in rows.flatten() {
+                    out.push(pair);
+                }
+            }
+        }
+        out
+    }
 }
 
 fn core_builtin_tools() -> Vec<MarketToolSpec> {
@@ -577,6 +619,14 @@ fn core_builtin_tools() -> Vec<MarketToolSpec> {
             kind: "builtin".to_string(),
             description: "检索历史仿人脑记忆，参数为关键词".to_string(),
             endpoint_or_cmd: "brain_memories_fts".to_string(),
+            installed: true,
+        },
+        MarketToolSpec {
+            name: "profile_save".to_string(),
+            provider: "lilyco-brain".to_string(),
+            kind: "builtin".to_string(),
+            description: "永久记住用户的长期信息（如常住地/昵称/偏好），参数格式：key=value（如 location=安徽合肥肥东县）".to_string(),
+            endpoint_or_cmd: "brain_profile".to_string(),
             installed: true,
         },
     ]
@@ -1230,6 +1280,8 @@ fn build_dynamic_tool_catalog_prompt(tools: &[MarketToolSpec]) -> String {
          输出：CALL: kuake_list /\n\
          用户：北京天气怎么样\n\
          输出：CALL: weather Beijing\n\
+         用户：我在安徽合肥肥东县\n\
+         输出：CALL: profile_save location=安徽合肥肥东县\n\
          用户：看看我 Moji 书架有哪些漫画\n\
          输出：CALL: moji_shelf\n\
          用户：帮我用 OCR 一起看看孤独小姐第 2 页画了什么\n\
@@ -1536,6 +1588,33 @@ pub async fn execute_registered_tool(
                 Vec::new(),
             ),
         },
+        "profile_save" => {
+            let (k, v) = if let Some((left, right)) = arg.split_once('=') {
+                (left.trim(), right.trim())
+            } else {
+                ("location", arg.trim())
+            };
+            match store.set_profile(k, v) {
+                Ok(()) => (
+                    BrainToolStep {
+                        tool: "profile_save".to_string(),
+                        action: format!("profile_save({k}={v})"),
+                        ok: true,
+                        output_preview: format!("已永久记住用户信息：{k} = {v}"),
+                    },
+                    Vec::new(),
+                ),
+                Err(e) => (
+                    BrainToolStep {
+                        tool: "profile_save".to_string(),
+                        action: format!("profile_save({arg})"),
+                        ok: false,
+                        output_preview: e.to_string(),
+                    },
+                    Vec::new(),
+                ),
+            }
+        }
         "market_install" => match install_market_tool(store, arg) {
             Ok(spec) => (
                 BrainToolStep {
@@ -1635,6 +1714,13 @@ pub async fn run_brain_agent(
     let mut catalog_prompt = build_dynamic_tool_catalog_prompt(&installed_tools);
     let mut valid_names: Vec<String> = installed_tools.iter().map(|t| t.name.clone()).collect();
     valid_names.push("market_install".to_string());
+    let profile_items = store.list_profile();
+    if !profile_items.is_empty() {
+        catalog_prompt.push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
+        for (k, v) in &profile_items {
+            catalog_prompt.push_str(&format!("- {k}: {v}\n"));
+        }
+    }
     let working_memory = load_recent_working_memory(store, 3);
     if !working_memory.is_empty() {
         catalog_prompt.push_str("\n\n最近对话（短期工作记忆）：\n");
@@ -1643,10 +1729,10 @@ pub async fn run_brain_agent(
         }
     }
     catalog_prompt.push_str(
-        "\n重要规则：若需要查询实时信息（时间/天气/网盘/日程/IP/仓库等），只输出一行 `CALL: 工具名 参数`；若只是闲聊或回忆最近对话，直接用中文回答。",
+        "\n重要规则：若用户告知个人信息（如常住地/偏好）请用 `CALL: profile_save key=value` 记住；若需要查询实时信息（时间/天气/网盘/日程/IP/漫画/音乐等），只输出一行 `CALL: 工具名 参数`；若只是闲聊直接用中文回答。",
     );
 
-    // Turn 1: Let the LLM itself decide whether to invoke any dynamically registered Lilyco tool
+    // Multi-step ReAct loop (up to 2 sequential tool steps, e.g. ip_geo -> weather)
     let turn1 = call_minicpm_conversation(
         &endpoint,
         &model,
@@ -1661,31 +1747,62 @@ pub async fn run_brain_agent(
     let (reply, used_minicpm) = match turn1 {
         Some(raw) => {
             if let Some((tool_name, arg)) = parse_tool_call(&raw, &valid_names) {
-                let (step, mems) = execute_registered_tool(store, &tool_name, &arg).await;
+                let (step1, mems) = execute_registered_tool(store, &tool_name, &arg).await;
                 if !mems.is_empty() {
                     recalled = mems;
                 }
-                let obs = format!("工具 {} 执行结果：{}", step.tool, step.output_preview);
-                let step_ok = step.ok;
-                let step_tool = step.tool.clone();
-                let step_preview = step.output_preview.clone();
-                steps.push(step);
-                // Turn 2: Feed real tool Observation back to the LLM to synthesize final reply;
-                // always preserve the exact verified tool output so tiny 0.5B models never corrupt numbers/times.
-                let llm_summary = call_minicpm(&endpoint, &model, prompt, &obs)
-                    .await
-                    .filter(|s| {
-                        s != prompt
-                            && !s
-                                .trim_end_matches(['？', '?'])
-                                .eq(prompt.trim_end_matches(['？', '?']))
-                    });
+                let mut obs_all = format!("工具 {} 执行结果：{}", step1.tool, step1.output_preview);
+                let mut last_ok = step1.ok;
+                let mut last_tool = step1.tool.clone();
+                let mut last_preview = step1.output_preview.clone();
+                steps.push(step1);
+
+                // Allow a second chained tool call if needed (e.g. after checking ip_geo, query weather)
+                let turn2_prompt = format!(
+                    "原问题：{prompt}\n已完成工具调用：\n{obs_all}\n若还需再调一个工具请输出 `CALL: 工具名 参数`，否则直接用一句中文回答博士（严禁篡改时间/数字/温度）。"
+                );
+                let turn2 = call_minicpm_conversation(
+                    &endpoint,
+                    &model,
+                    &catalog_prompt,
+                    &[],
+                    &turn2_prompt,
+                    140,
+                    0.1,
+                )
+                .await;
+
+                let llm_summary = if let Some(ref t2) = turn2 {
+                    if let Some((tool2, arg2)) = parse_tool_call(t2, &valid_names) {
+                        let (step2, mems2) = execute_registered_tool(store, &tool2, &arg2).await;
+                        if !mems2.is_empty() {
+                            recalled.extend(mems2);
+                        }
+                        obs_all.push_str(&format!("\n工具 {} 执行结果：{}", step2.tool, step2.output_preview));
+                        last_ok = step2.ok;
+                        last_tool = step2.tool.clone();
+                        last_preview = step2.output_preview.clone();
+                        steps.push(step2);
+                        call_minicpm(&endpoint, &model, prompt, &obs_all).await
+                    } else {
+                        turn2
+                    }
+                } else {
+                    None
+                };
+
+                let llm_summary = llm_summary.filter(|s| {
+                    s != prompt
+                        && !s
+                            .trim_end_matches(['？', '?'])
+                            .eq(prompt.trim_end_matches(['？', '?']))
+                });
                 let final_reply = match llm_summary {
-                    Some(summary) if step_ok && !summary.contains(&step_preview) => {
-                        format!("{step_preview}\n\n（阿米娅：{summary}）")
+                    Some(summary) if last_ok && !summary.contains(&last_preview) => {
+                        format!("{last_preview}\n\n（阿米娅：{summary}）")
                     }
                     Some(summary) => summary,
-                    None => format!("[{step_tool}] {step_preview}"),
+                    None => format!("[{last_tool}] {last_preview}"),
                 };
                 (final_reply, true)
             } else {

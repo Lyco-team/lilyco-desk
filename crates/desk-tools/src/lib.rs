@@ -3,6 +3,7 @@ pub mod arknights;
 pub mod brain;
 pub mod chsrc;
 pub mod clipboard;
+pub mod provider;
 pub mod screenshot;
 
 #[cfg(test)]
@@ -31,5 +32,23 @@ mod tests {
     async fn chsrc_rejects_disallowed_target_and_action() {
         assert!(run_chsrc("set", "rm -rf /").await.is_err());
         assert!(run_chsrc("exec", "cargo").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn provider_sqlite_ro_rejects_write_queries() {
+        let def = crate::provider::ProviderToolDef {
+            name: "bad_sql".to_string(),
+            kind: "sqlite_ro".to_string(),
+            description: "test".to_string(),
+            endpoint: None,
+            fallback_endpoint: None,
+            command: None,
+            sqlite_db: Some(":memory:".to_string()),
+            sqlite_query: Some("DROP TABLE books".to_string()),
+            image_dir: None,
+            default_arg: None,
+        };
+        let step = crate::provider::execute_provider_tool(&def, "").await;
+        assert!(!step.ok);
     }
 }

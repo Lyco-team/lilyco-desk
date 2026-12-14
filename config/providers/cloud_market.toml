@@ -1,0 +1,31 @@
+id = "lilyco_cloud_market"
+name = "Lilyco 云端与系统工具市场"
+category = "market"
+description = "官方预置的云端 HTTP API 与本地镜像工具（可按需一键安装或由 Agent 自行装配）"
+default_enabled = false
+
+[[tools]]
+name = "weather"
+kind = "http"
+description = "查询全球任意城市实时天气（参数为城市名，如 Beijing / Shanghai）"
+endpoint = "https://wttr.in/{arg}?format=3&lang=zh"
+default_arg = "Beijing"
+
+[[tools]]
+name = "ip_geo"
+kind = "http"
+description = "查询当前公网出口 IP 与地理位置"
+endpoint = "https://ipinfo.io/json"
+
+[[tools]]
+name = "gh_repo"
+kind = "http"
+description = "查询 GitHub 仓库简介与 Star 数（参数如 Lyco-team/lilyco-desk）"
+endpoint = "https://api.github.com/repos/{arg}"
+default_arg = "Lyco-team/lilyco-desk"
+
+[[tools]]
+name = "chsrc_ls"
+kind = "cli"
+description = "列出本机 chsrc 支持的软件源镜像目标"
+command = "chsrc ls"

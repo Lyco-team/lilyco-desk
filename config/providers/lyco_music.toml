@@ -1,0 +1,20 @@
+id = "lyco_music"
+name = "Lyco Music 音乐"
+category = "music"
+description = "接入 Lyco Music 本机服务与公共曲库/歌词源，支持 AI 挑歌、搜歌与歌词共赏"
+default_enabled = true
+
+[[tools]]
+name = "music_search"
+kind = "http"
+description = "搜索歌曲、歌手与专辑，支持按心情挑歌（参数为歌名/歌手/风格）"
+endpoint = "http://127.0.0.1:23330/api/search?q={arg}&limit=5"
+fallback_endpoint = "https://itunes.apple.com/search?term={arg}&entity=song&limit=5"
+default_arg = "周杰伦"
+
+[[tools]]
+name = "music_lyrics"
+kind = "http"
+description = "查询歌曲完整歌词，与用户一起听歌赏析（参数为歌名或歌手）"
+endpoint = "https://lrclib.net/api/search?q={arg}"
+default_arg = "夜曲"

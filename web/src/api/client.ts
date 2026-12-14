@@ -321,6 +321,8 @@ export interface BrainStatus {
   minicpm_endpoint: string;
   minicpm_model: string;
   minicpm_online: boolean;
+  colibri_online: boolean;
+  active_engine: string;
   turso_synced: boolean;
   memory_count: number;
   tools: EcosystemTool[];
@@ -500,4 +502,17 @@ export async function registerCustomTool(payload: {
   const data = (await res.json()) as MarketToolSpec & { message?: string };
   if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
   return data;
+}
+
+export async function launchColibriEngine(): Promise<void> {
+  const res = await fetch("/api/brain/colibri/launch", { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}
+
+export async function stopColibriEngine(): Promise<void> {
+  const res = await fetch("/api/brain/colibri/stop", { method: "POST" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }

@@ -919,16 +919,16 @@ async fn call_minicpm(
         .ok()?;
     let body = serde_json::json!({
         "model": model,
-        "temperature": 0.4,
-        "max_tokens": 384,
+        "temperature": 0.35,
+        "max_tokens": 180,
         "messages": [
             {
                 "role": "system",
-                "content": "你是 Lilyco Desk 的桌面伴侣阿米娅（由 MiniCPM 轻量端侧模型驱动）。请用简洁、温暖、信息密度高的中文总结工具执行结果与记忆索引，禁止编造未观察到的内容。"
+                "content": "你是明日方舟的阿米娅，称呼用户为博士。严格依据给出的已知事实，用1到2句简短自然的中文直接回答，不要输出标签或多余格式。"
             },
             {
                 "role": "user",
-                "content": format!("用户指令：{user_prompt}\n\n[已执行的工具与大脑记忆上下文]\n{tool_context}")
+                "content": format!("已知事实：{tool_context}\n博士问：{user_prompt}\n阿米娅回答：")
             }
         ]
     });
@@ -941,6 +941,32 @@ async fn call_minicpm(
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+async fn run_ltime_tool() -> BrainToolStep {
+    if let Some(bin) = find_binary("ltime") {
+        if let Ok(out) = Command::new(bin).output().await {
+            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if out.status.success() && !s.is_empty() {
+                return BrainToolStep {
+                    tool: "ltime".to_string(),
+                    action: "ltime".to_string(),
+                    ok: true,
+                    output_preview: s,
+                };
+            }
+        }
+    }
+    let now_str = match Command::new("date").arg("+%Y年%m月%d日 %H:%M:%S %A").output().await {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        Err(_) => "未知时间".to_string(),
+    };
+    BrainToolStep {
+        tool: "ltime".to_string(),
+        action: "local_clock".to_string(),
+        ok: true,
+        output_preview: format!("当前本地时间：{now_str}"),
+    }
 }
 
 pub async fn run_brain_agent(
@@ -968,6 +994,44 @@ pub async fn run_brain_agent(
 
     let mut steps: Vec<BrainToolStep> = Vec::new();
     let mut context_parts: Vec<String> = Vec::new();
+
+    // Always inject current real-time clock so 0.5B MiniCPM always knows the exact time/date
+    let wants_time = prompt.contains("几点")
+        || prompt.contains("时间")
+        || prompt.contains("几号")
+        || prompt.contains("星期")
+        || prompt.contains("日期")
+        || prompt.to_lowercase().contains("time");
+    let time_step = run_ltime_tool().await;
+    context_parts.push(time_step.output_preview.clone());
+    if wants_time {
+        steps.push(time_step);
+    }
+
+    // Clipboard read tool
+    let wants_clip = prompt.contains("剪贴板") || prompt.contains("复制");
+    if wants_clip {
+        match crate::clipboard::read_os_clipboard() {
+            Ok(text) => {
+                let preview: String = text.chars().take(240).collect();
+                context_parts.push(format!("当前系统剪贴板内容：{preview}"));
+                steps.push(BrainToolStep {
+                    tool: "arboard".to_string(),
+                    action: "read_os_clipboard".to_string(),
+                    ok: true,
+                    output_preview: preview,
+                });
+            }
+            Err(e) => {
+                steps.push(BrainToolStep {
+                    tool: "arboard".to_string(),
+                    action: "read_os_clipboard".to_string(),
+                    ok: false,
+                    output_preview: e.to_string(),
+                });
+            }
+        }
+    }
 
     // 1. Human-Brain Associative Recall (SQLite FTS5 / TursoDB)
     let keyword = prompt

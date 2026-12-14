@@ -181,3 +181,45 @@ export async function runChsrcMirror(action: string, target: string): Promise<Ch
   if (!res.ok) throw new Error(data.message ?? `HTTP ${res.status}`);
   return data;
 }
+
+export interface ArknightsOperatorInfo {
+  id: string;
+  name_zh: string;
+  name_en: string;
+  rarity: number;
+  role: string;
+  downloaded: boolean;
+}
+
+export async function fetchArknightsOperators(): Promise<ArknightsOperatorInfo[]> {
+  const res = await fetch("/api/arknights/operators");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ArknightsOperatorInfo[];
+}
+
+export async function downloadArknightsOperator(charId: string): Promise<void> {
+  const res = await fetch("/api/arknights/download", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ char_id: charId }),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}
+
+export async function launchNativeOverlay(operatorId: string): Promise<void> {
+  const res = await fetch("/api/pet/overlay/launch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      operator_id: operatorId,
+      ui_url: window.location.origin,
+    }),
+  });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}

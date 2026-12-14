@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   AccelReport,
+  ArknightsOperatorInfo,
   ClipEntry,
   ConfigResponse,
   KeyPhase,
@@ -12,10 +13,13 @@ import {
   captureScreenshot,
   copyClipboardToOs,
   deleteClipboardItem,
+  downloadArknightsOperator,
+  fetchArknightsOperators,
   fetchClipboard,
   fetchConfig,
   fetchMonitors,
   fetchPet,
+  launchNativeOverlay,
   pushClipboard,
   runAccelProbe,
   runChsrcMirror,
@@ -67,11 +71,19 @@ const KEYVIZ_CLASSES: Record<KeyvizStyle, string> = {
 };
 
 export function App() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const isOverlayMode = urlParams.get("mode") === "overlay";
+  const initialOp = urlParams.get("op") || "char_002_amiya";
+
   const [tab, setTab] = useState<TabId>("pet");
   const [locale, setLocale] = useState<LocaleKey>("zh-CN");
   const [cfg, setCfg] = useState<ConfigResponse | null>(null);
   const [pet, setPet] = useState<PetState | null>(null);
-  const [petModel, setPetModel] = useState<"hero" | "spineboy">("hero");
+  const [operators, setOperators] = useState<ArknightsOperatorInfo[]>([]);
+  const [activeOperator, setActiveOperator] = useState<string>(initialOp);
+  const [customOpId, setCustomOpId] = useState<string>("");
+  const [opBusy, setOpBusy] = useState<string | null>(null);
+  const [overlayNotice, setOverlayNotice] = useState<string | null>(null);
   const [customSpineFiles, setCustomSpineFiles] = useState<FileList | null>(null);
   const [pulseCount, setPulseCount] = useState(0);
 
@@ -240,9 +252,145 @@ export function App() {
     }
   };
 
+  const reloadOperators = useCallback(async () => {
+    try {
+      setOperators(await fetchArknightsOperators());
+    } catch {
+      /* backend starting */
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadOperators();
+  }, [reloadOperators]);
+
+  useEffect(() => {
+    if (!isOverlayMode) return;
+    document.documentElement.style.background = "transparent";
+    document.body.style.background = "transparent";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.background = "";
+      document.body.style.background = "";
+      document.body.style.overflow = "";
+    };
+  }, [isOverlayMode]);
+
+  const handleSelectOperator = async (charId: string) => {
+    const clean = charId.trim();
+    if (!clean) return;
+    const found = operators.find((o) => o.id === clean);
+    if (found?.downloaded) {
+      setCustomSpineFiles(null);
+      setActiveOperator(clean);
+      return;
+    }
+    setOpBusy(clean);
+    setOverlayNotice(null);
+    try {
+      await downloadArknightsOperator(clean);
+      await reloadOperators();
+      setCustomSpineFiles(null);
+      setActiveOperator(clean);
+    } catch (err) {
+      setOverlayNotice(String(err));
+    } finally {
+      setOpBusy(null);
+    }
+  };
+
+  const handleLaunchOverlay = async () => {
+    setOverlayNotice(null);
+    try {
+      await launchNativeOverlay(activeOperator);
+      setOverlayNotice(
+        isEn
+          ? "Native always-on-top desktop pet launched! You can minimize the browser now."
+          : "已弹出独立置顶透明桌宠窗口！现在把浏览器最小化或切到后台，桌宠也会一直浮在桌面最前面。"
+      );
+    } catch (err) {
+      setOverlayNotice(String(err));
+    }
+  };
+
   const xpPct = pet ? Math.min(100, Math.round((pet.progress.xp / pet.progress.xp_next) * 100)) : 0;
   const pomoMin = String(Math.floor(pomoSecs / 60)).padStart(2, "0");
   const pomoSec = String(pomoSecs % 60).padStart(2, "0");
+
+  if (isOverlayMode) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ipc = (window as unknown as { ipc?: { postMessage: (msg: string) => void } }).ipc;
+    const downloadedOps = operators.filter((o) => o.downloaded);
+    return (
+      <div
+        className="group relative flex h-screen w-screen flex-col items-center justify-end overflow-hidden bg-transparent select-none"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          ipc?.postMessage("drag");
+        }}
+        onClick={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          setPulseCount((c) => c + 1);
+        }}
+      >
+        {/* Hover mini control bar */}
+        <div className="absolute top-2 right-2 left-2 z-20 flex items-center justify-between gap-1 rounded-full bg-slate-950/75 px-2.5 py-1 text-[11px] text-slate-100 opacity-0 backdrop-blur transition-opacity group-hover:opacity-100">
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {(downloadedOps.length > 0
+              ? downloadedOps
+              : [
+                  { id: "char_002_amiya", name_zh: "阿米娅" },
+                  { id: "char_350_surtr", name_zh: "42姐" },
+                ]
+            )
+              .slice(0, 4)
+              .map((op) => (
+                <button
+                  key={op.id}
+                  type="button"
+                  onClick={() => setActiveOperator(op.id)}
+                  className={`rounded-full px-2 py-0.5 font-bold ${
+                    activeOperator === op.id
+                      ? "bg-sky-400 text-slate-950"
+                      : "bg-slate-800 text-slate-200 hover:bg-slate-700"
+                  }`}
+                >
+                  {op.name_zh}
+                </button>
+              ))}
+          </div>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              title="置顶切换"
+              onClick={() => ipc?.postMessage("toggle-top")}
+              className="rounded-full bg-slate-800 px-1.5 py-0.5 hover:bg-slate-700"
+            >
+              📌
+            </button>
+            <button
+              type="button"
+              title="关闭桌宠"
+              onClick={() => {
+                if (ipc) ipc.postMessage("close");
+                else window.close();
+              }}
+              className="rounded-full bg-rose-500/80 px-1.5 py-0.5 font-bold text-white hover:bg-rose-400"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <SpinePetCanvas
+          arknightsId={activeOperator}
+          pulseCount={pulseCount}
+          customFiles={null}
+          transparent
+        />
+      </div>
+    );
+  }
 
   return (
     <ThemeProvider mode="dark">
@@ -327,37 +475,16 @@ export function App() {
                     {pet?.mood ?? "chill"}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <button
                     type="button"
-                    onClick={() => {
-                      setCustomSpineFiles(null);
-                      setPetModel("hero");
-                    }}
-                    className={`rounded-lg px-2.5 py-1 font-bold ${
-                      petModel === "hero" && !customSpineFiles
-                        ? "bg-sky-500 text-slate-950"
-                        : "bg-slate-800 text-slate-300"
-                    }`}
+                    onClick={handleLaunchOverlay}
+                    className="rounded-lg bg-emerald-400 px-2.5 py-1 font-black text-slate-950 shadow hover:bg-emerald-300"
                   >
-                    Hero
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomSpineFiles(null);
-                      setPetModel("spineboy");
-                    }}
-                    className={`rounded-lg px-2.5 py-1 font-bold ${
-                      petModel === "spineboy" && !customSpineFiles
-                        ? "bg-sky-500 text-slate-950"
-                        : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    Spineboy
+                    {isEn ? "🚀 Pop Out Always-On-Top Pet" : "🚀 弹出桌面置顶悬浮窗 (后台常驻)"}
                   </button>
                   <label className="cursor-pointer rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 font-bold text-amber-200">
-                    {isEn ? "Load .skel/.json" : "导 Spine Mod"}
+                    {isEn ? "Load .skel/.json" : "导本地 Spine"}
                     <input
                       type="file"
                       multiple
@@ -369,11 +496,75 @@ export function App() {
                 </div>
               </div>
 
+              {overlayNotice && (
+                <Callout
+                  variant="info"
+                  title={isEn ? "Desktop Pet Overlay" : "明日方舟桌面悬浮窗"}
+                  description={overlayNotice}
+                />
+              )}
+
               <SpinePetCanvas
-                petId={petModel}
+                arknightsId={activeOperator}
                 pulseCount={pulseCount}
                 customFiles={customSpineFiles}
               />
+
+              {/* Arknights Operator Picker + Any-ID Downloader */}
+              <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/90 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold text-sky-300">
+                    {isEn ? "Arknights Spine 3.8 Operators (Click to Switch / Download)" : "明日方舟干员桌宠（点击即切换或自动下载）"}
+                  </span>
+                  {opBusy && (
+                    <span className="inline-flex items-center gap-1.5 text-amber-300">
+                      <DotMatrixLoader variant="compact" size={16} />
+                      <span>{isEn ? `Downloading ${opBusy}...` : `正在下载 ${opBusy}...`}</span>
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {operators.slice(0, 12).map((op) => (
+                    <button
+                      key={op.id}
+                      type="button"
+                      disabled={opBusy !== null}
+                      onClick={() => void handleSelectOperator(op.id)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                        activeOperator === op.id
+                          ? "bg-sky-500 text-slate-950"
+                          : op.downloaded
+                            ? "border border-emerald-500/40 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60"
+                            : "bg-slate-800 text-slate-300 hover:bg-slate-700"
+                      }`}
+                    >
+                      {op.name_zh}
+                      {op.downloaded ? " ✓" : " ↓"}
+                    </button>
+                  ))}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSelectOperator(customOpId);
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    value={customOpId}
+                    onChange={(e) => setCustomOpId(e.target.value)}
+                    placeholder={isEn ? "Any operator ID e.g. char_172_svrash" : "输入任意干员 ID 直下（如 char_172_svrash / char_103_angel）"}
+                    className="min-h-9 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 font-mono text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={opBusy !== null}
+                    className="min-h-9 rounded-lg bg-sky-500 px-3 text-xs font-black text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+                  >
+                    {isEn ? "Download" : "直下切换"}
+                  </button>
+                </form>
+              </div>
 
               {/* Keyviz 1:1 Visualizer Bar */}
               <div className="flex min-h-16 flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3">

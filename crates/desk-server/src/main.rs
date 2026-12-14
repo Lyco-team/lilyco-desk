@@ -3,7 +3,7 @@ use axum::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path, Query, State,
     },
-    http::StatusCode,
+    http::{header, StatusCode},
     response::IntoResponse,
     routing::{delete, get, post},
     Json, Router,
@@ -16,6 +16,10 @@ use desk_core::{
 };
 use desk_tools::{
     accel::{probe_all_with_hosts, AccelReport, ProbeResult},
+    arknights::{
+        curated_catalog, download_operator, safe_asset_path, ArknightsOperatorInfo,
+        DownloadOperatorReq,
+    },
     chsrc::{run_chsrc, ChsrcOutput},
     clipboard::{read_os_clipboard, write_os_clipboard, ClipEntry, ClipboardStore},
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
@@ -128,7 +132,10 @@ struct OkResponse {
         get_screenshot_monitors,
         post_screenshot_capture,
         get_accel_probe,
-        post_chsrc
+        post_chsrc,
+        get_arknights_operators,
+        post_arknights_download,
+        post_overlay_launch
     ),
     components(schemas(
         DeskConfig,
@@ -152,6 +159,9 @@ struct OkResponse {
         AccelReport,
         ChsrcRequest,
         ChsrcOutput,
+        ArknightsOperatorInfo,
+        DownloadOperatorReq,
+        OverlayLaunchRequest,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -419,12 +429,106 @@ async fn handle_ws(socket: WebSocket, tx: broadcast::Sender<String>) {
     }
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct OverlayLaunchRequest {
+    operator_id: Option<String>,
+    ui_url: Option<String>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/arknights/operators",
+    responses((status = 200, body = [ArknightsOperatorInfo]))
+)]
+async fn get_arknights_operators() -> impl IntoResponse {
+    Json(curated_catalog())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/arknights/download",
+    request_body = DownloadOperatorReq,
+    responses((status = 200, body = OkResponse), (status = 400, body = ApiErrorBody))
+)]
+async fn post_arknights_download(Json(req): Json<DownloadOperatorReq>) -> impl IntoResponse {
+    match download_operator(&req.char_id).await {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+async fn get_arknights_asset(Path((char_id, filename)): Path<(String, String)>) -> impl IntoResponse {
+    let Some(path) = safe_asset_path(&char_id, &filename) else {
+        return (StatusCode::NOT_FOUND, "asset not found").into_response();
+    };
+    let Ok(bytes) = tokio::fs::read(&path).await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "read failed").into_response();
+    };
+    let mime = if filename.ends_with(".png") {
+        "image/png"
+    } else if filename.ends_with(".atlas") {
+        "text/plain; charset=utf-8"
+    } else {
+        "application/octet-stream"
+    };
+    ([(header::CONTENT_TYPE, mime)], bytes).into_response()
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/pet/overlay/launch",
+    request_body = OverlayLaunchRequest,
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_overlay_launch(Json(req): Json<OverlayLaunchRequest>) -> impl IntoResponse {
+    let op = req
+        .operator_id
+        .unwrap_or_else(|| "char_002_amiya".to_string());
+    let base = req
+        .ui_url
+        .unwrap_or_else(|| "http://127.0.0.1:4896".to_string());
+    let target_url = format!("{}/?mode=overlay&op={}", base.trim_end_matches('/'), op);
+
+    let candidates = [
+        "target/release/desk-overlay",
+        "target/debug/desk-overlay",
+        "desk-overlay",
+    ];
+    for bin in candidates {
+        let is_path = !bin.contains('/') || FsPath::new(bin).is_file();
+        if !is_path {
+            continue;
+        }
+        if std::process::Command::new(bin)
+            .env("DESK_OVERLAY_URL", &target_url)
+            .spawn()
+            .is_ok()
+        {
+            return Json(OkResponse { ok: true }).into_response();
+        }
+    }
+    error_response(DeskError::SidecarUnavailable {
+        tool: "desk-overlay".to_string(),
+        hint: "Run `cargo build -p desk-overlay` to enable native always-on-top transparent pet window"
+            .to_string(),
+    })
+    .into_response()
+}
+
 fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/openapi.json", get(get_openapi))
         .route("/api/config", get(get_config))
         .route("/api/pet", get(get_pet))
         .route("/api/pet/keystroke", post(post_keystroke))
+        .route("/api/pet/overlay/launch", post(post_overlay_launch))
+        .route("/api/arknights/operators", get(get_arknights_operators))
+        .route("/api/arknights/download", post(post_arknights_download))
+        .route(
+            "/api/arknights/assets/{char_id}/{filename}",
+            get(get_arknights_asset),
+        )
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))
         .route("/api/clipboard/{id}/pin", post(post_clipboard_pin))

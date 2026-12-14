@@ -1,4 +1,5 @@
 pub mod accel;
+pub mod arknights;
 pub mod chsrc;
 pub mod clipboard;
 pub mod screenshot;

@@ -8,17 +8,21 @@ import {
   Package,
   Plus,
   Send,
+  Square,
   Wrench,
 } from "lucide-react";
 import {
-  BrainChatResponse,
   BrainMemory,
   BrainSchedule,
   BrainStatus,
   MarketToolSpec,
+  ProfileEntry,
+  ProviderManifestSummary,
   SecretsStatus,
   downloadMiniCpmGguf,
+  fetchAiProviders,
   fetchBrainMemories,
+  fetchBrainProfile,
   fetchBrainSchedules,
   fetchBrainStatus,
   fetchSecretsStatus,
@@ -29,12 +33,27 @@ import {
   openKuakeLogin,
   registerCustomTool,
   saveBrainSecrets,
-  sendBrainChat,
   stopColibriEngine,
   toggleBrainSchedule,
   triggerAmbientCompanion,
 } from "../api/client";
-import { Callout, DotMatrixLoader } from "@lyco-team/lilyco-ui/openui";
+import {
+  Callout,
+  DotMatrixLoader,
+  HarnessSseTurn,
+  type HarnessToolCallItem,
+  type HarnessTurnUsage,
+  useHarnessSseStream,
+} from "@lyco-team/lilyco-ui/openui";
+
+interface CompletedTurnRecord {
+  id: string;
+  prompt: string;
+  content: string;
+  tools: HarnessToolCallItem[];
+  usage?: HarnessTurnUsage;
+  memoryId?: number | null;
+}
 
 interface BrainStudioPanelProps {
   isEn: boolean;
@@ -60,6 +79,10 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [memories, setMemories] = useState<BrainMemory[]>([]);
   const [schedules, setSchedules] = useState<BrainSchedule[]>([]);
   const [marketTools, setMarketTools] = useState<MarketToolSpec[]>([]);
+  const [profiles, setProfiles] = useState<ProfileEntry[]>([]);
+  const [providers, setProviders] = useState<ProviderManifestSummary[]>([]);
+  const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
+  const [activePrompt, setActivePrompt] = useState("");
   const [newToolName, setNewToolName] = useState("");
   const [newToolKind, setNewToolKind] = useState<"http" | "cli">("http");
   const [newToolDesc, setNewToolDesc] = useState("");
@@ -68,24 +91,28 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [prompt, setPrompt] = useState("");
   const [endpoint, setEndpoint] = useState("");
   const [model, setModel] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [lastResp, setLastResp] = useState<BrainChatResponse | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const sse = useHarnessSseStream();
+  const busy = sse.streaming;
+  const err = sse.error;
 
   const reloadAll = useCallback(async (q = "") => {
     try {
-      const [st, sec, mems, scheds, mkt] = await Promise.all([
+      const [st, sec, mems, scheds, mkt, profs, provs] = await Promise.all([
         fetchBrainStatus(),
         fetchSecretsStatus(),
         fetchBrainMemories(q),
         fetchBrainSchedules(),
         fetchToolMarket(),
+        fetchBrainProfile(),
+        fetchAiProviders(),
       ]);
       setStatus(st);
       setSecrets(sec);
       setMemories(mems);
       setSchedules(scheds);
       setMarketTools(mkt);
+      setProfiles(profs);
+      setProviders(provs);
       setEndpoint((prev) => prev || st.minicpm_endpoint);
       setModel((prev) => prev || st.minicpm_model);
     } catch {
@@ -100,18 +127,27 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const handleAsk = async (text: string) => {
     const clean = text.trim();
     if (!clean) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      const resp = await sendBrainChat(clean, endpoint, model);
-      setLastResp(resp);
-      setPrompt("");
-      await reloadAll(memQuery);
-    } catch (e) {
-      setErr(String(e));
-    } finally {
-      setBusy(false);
+    if (sse.content || sse.tools.length > 0) {
+      setTurnHistory((prev) => [
+        {
+          id: `${Date.now()}`,
+          prompt: activePrompt || "上一轮对话",
+          content: sse.content,
+          tools: sse.tools,
+          usage: sse.usage ?? undefined,
+          memoryId: sse.memoryId,
+        },
+        ...prev.slice(0, 7),
+      ]);
     }
+    setActivePrompt(clean);
+    setPrompt("");
+    await sse.startStream("/api/brain/chat/stream", {
+      prompt: clean,
+      minicpm_endpoint: endpoint || undefined,
+      minicpm_model: model || undefined,
+    });
+    await reloadAll(memQuery);
   };
 
   return (
@@ -167,14 +203,25 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             placeholder="例如：帮我看看夸克网盘的内容，找一下我的营业执照并 OCR 提取信息..."
             className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--moji-text)] outline-none placeholder:text-[var(--moji-muted)]"
           />
-          <button
-            type="submit"
-            disabled={busy || !prompt.trim()}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--moji-text)] px-4 text-xs font-semibold text-[var(--moji-rail)] transition hover:opacity-90 disabled:opacity-40"
-          >
-            <Send className="h-3.5 w-3.5" />
-            <span>{busy ? "执行中" : "执行"}</span>
-          </button>
+          {busy ? (
+            <button
+              type="button"
+              onClick={sse.abort}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white transition hover:opacity-90"
+            >
+              <Square className="h-3 w-3" />
+              <span>停止</span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!prompt.trim()}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--moji-text)] px-4 text-xs font-semibold text-[var(--moji-rail)] transition hover:opacity-90 disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>流式执行</span>
+            </button>
+          )}
         </form>
 
         <div className="flex flex-wrap gap-1.5">
@@ -191,43 +238,87 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
           ))}
         </div>
 
-        {busy && (
-          <div className="flex items-center gap-3 py-2 text-xs text-[var(--moji-muted)]">
-            <DotMatrixLoader variant="compact" />
-            <span>正在检索仿人脑记忆并调用生态工具（kuake / OCR / MiniCPM）...</span>
+        {err && <Callout variant="danger" title="执行失败" description={err} />}
+
+        {(sse.streaming || sse.content || sse.tools.length > 0) && (
+          <HarnessSseTurn
+            title={
+              activePrompt
+                ? `Lilyco Harness · ${activePrompt.slice(0, 36)}`
+                : "Lilyco Harness · 端侧流式推理"
+            }
+            statusText={sse.statusText}
+            content={sse.content}
+            streaming={sse.streaming}
+            tools={sse.tools}
+            usage={sse.usage ?? undefined}
+            memoryId={sse.memoryId}
+          />
+        )}
+
+        {/* Essential Live Telemetry & Semantic Profile + Hot-Loaded TOML Providers Strip */}
+        {(profiles.length > 0 || providers.length > 0) && (
+          <div className="grid gap-3 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-2">
+            <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs">
+              <div className="mb-1.5 font-mono text-[11px] font-semibold text-[var(--moji-muted)]">
+                长期用户画像记忆 ({profiles.length})
+              </div>
+              {profiles.length === 0 ? (
+                <p className="text-[11px] text-[var(--moji-muted)]">
+                  直接告诉阿米娅你的常住地或偏好（如「记住我在合肥」），将永久沉淀于此。
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {profiles.map((p) => (
+                    <span
+                      key={p.key}
+                      className="rounded-full border border-[var(--moji-line)] bg-[var(--moji-inset)] px-2.5 py-0.5 font-mono text-[11px]"
+                    >
+                      <span className="text-[var(--moji-muted)]">{p.key}:</span> {p.value}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs">
+              <div className="mb-1.5 font-mono text-[11px] font-semibold text-[var(--moji-muted)]">
+                热加载 TOML Providers ({providers.length} · config/providers/)
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {providers.map((prov) => (
+                  <span
+                    key={prov.id}
+                    className="rounded-full border border-[var(--moji-line)] bg-[var(--moji-inset)] px-2.5 py-0.5 font-mono text-[11px]"
+                    title={prov.description}
+                  >
+                    {prov.id} · {prov.tools.length} tools
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
         )}
 
-        {err && <Callout variant="danger" title="执行失败" description={err} />}
-
-        {lastResp && (
-          <div className="space-y-3 rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-4">
-            <div className="flex items-center justify-between text-xs text-[var(--moji-muted)]">
-              <span className="font-semibold text-[var(--moji-text)]">
-                {lastResp.used_minicpm ? "MiniCPM 端侧回复" : "工具编排执行结果"}
-              </span>
-              {lastResp.saved_memory_id && (
-                <span className="font-mono">已写入仿人脑索引 #{lastResp.saved_memory_id}</span>
-              )}
+        {/* Historical Harness Turns (ToolCallTree + tok/s TurnUsagePanel preserved per turn) */}
+        {turnHistory.length > 0 && (
+          <details className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-inset)] p-3 text-xs">
+            <summary className="cursor-pointer font-mono font-semibold text-[var(--moji-muted)]">
+              本次会话历史工具调用与 tok/s 回溯 ({turnHistory.length} 轮)
+            </summary>
+            <div className="mt-3 space-y-3">
+              {turnHistory.map((turn) => (
+                <HarnessSseTurn
+                  key={turn.id}
+                  title={`问：${turn.prompt}`}
+                  content={turn.content}
+                  streaming={false}
+                  tools={turn.tools}
+                  usage={turn.usage}
+                  memoryId={turn.memoryId}
+                />
+              ))}
             </div>
-            <p className="text-sm leading-relaxed whitespace-pre-wrap">{lastResp.reply}</p>
-            {lastResp.steps.length > 0 && (
-              <div className="space-y-1.5 border-t border-[var(--moji-line)] pt-3">
-                {lastResp.steps.map((s, idx) => (
-                  <div key={idx} className="rounded-lg bg-[var(--moji-inset)] p-2.5 text-xs">
-                    <div className="flex items-center justify-between font-mono">
-                      <span>
-                        {s.ok ? "✓" : "•"} {s.tool} · {s.action}
-                      </span>
-                    </div>
-                    <pre className="mt-1 max-h-36 overflow-auto font-mono text-[11px] whitespace-pre-wrap text-[var(--moji-muted)]">
-                      {s.output_preview}
-                    </pre>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          </details>
         )}
 
         {/* Dual Engine Switcher: Colibri bonsai-4b (1.4GB low-priority) vs Embedded llama.cpp MiniCPM (254MB) */}

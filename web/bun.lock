@@ -6,7 +6,7 @@
       "name": "lilyco-desk-web",
       "dependencies": {
         "@esotericsoftware/spine-canvas": "4.2",
-        "@lyco-team/lilyco-ui": "^0.3.0",
+        "@lyco-team/lilyco-ui": "0.4.0",
         "lucide-react": "^0.511.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
@@ -141,7 +141,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@lyco-team/lilyco-ui": ["@lyco-team/lilyco-ui@0.3.0", "", { "dependencies": { "@openuidev/react-ui": "^0.20.3" }, "peerDependencies": { "lucide-react": ">=0.450.0", "react": ">=19.0.0", "react-dom": ">=19.0.0", "react-parallax-tilt": ">=1.7.0", "tailwindcss": ">=4.0.0", "vaul": ">=1.0.0" } }, "sha512-MvznreFj70oUNOor/FRtvLwo8bMRO4wt68ksiiWyWogZIr9uZZ9y/cvwTNXkKcFOJaT+Lssaa9nYG5mW5KRrKw=="],
+    "@lyco-team/lilyco-ui": ["@lyco-team/lilyco-ui@0.4.0", "", { "dependencies": { "@openuidev/react-ui": "^0.20.3" }, "peerDependencies": { "lucide-react": ">=0.450.0", "react": ">=19.0.0", "react-dom": ">=19.0.0", "react-parallax-tilt": ">=1.7.0", "tailwindcss": ">=4.0.0", "vaul": ">=1.0.0" } }, "sha512-eVXhl1ZPT28ev4CRqQYRPwXe4fAYgacBX80t1jiCqxYSYg8zD6toiOak6nhu83Z7aP5yIUwDs82LFlUUhZMZ/Q=="],
 
     "@openuidev/devtools": ["@openuidev/devtools@0.3.2", "", { "dependencies": { "lucide-react": "^0.575.0" }, "peerDependencies": { "@openuidev/observability": ">=0.0.4 <0.1.0", "@openuidev/react-lang": ">=1.0.0 <2.0.0", "react": "^18.3.1 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0" }, "optionalPeers": ["@openuidev/react-lang"] }, "sha512-ToTW6bDbCrz5pmPmtZ7tXddTBcE5R4D+pRyuyuF1cT3T2XhbwYfwMWF+Fpq+Fl9USNwUxWkMSSeiajtNbRbkOQ=="],
 

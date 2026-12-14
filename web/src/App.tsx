@@ -39,7 +39,7 @@ import {
   DotMatrixLoader,
   ThemeProvider,
 } from "@lyco-team/lilyco-ui/openui";
-import { labelToMechVibesCode, mechVibesAudio } from "./audio/mechvibesAudio";
+import { mechVibesAudio } from "./audio/mechvibesAudio";
 import { PetEventSignal, SpinePetCanvas } from "./components/SpinePetCanvas";
 
 type TabId = "pet" | "clipboard" | "screenshot" | "tools";
@@ -98,8 +98,8 @@ export function App() {
   });
   const [globalHookConnected, setGlobalHookConnected] = useState(false);
 
-  // MechVibes++ & Keyviz 1:1 settings
-  const [switchId, setSwitchId] = useState("cherrymx-blue-pbt");
+  // MechVibes++ & Keyviz 1:1 settings (default: EG Oreo MechVibes v3.5 dual-stage OGG)
+  const [switchId, setSwitchId] = useState("eg-oreo");
   const [mouseSfxEnabled, setMouseSfxEnabled] = useState(true);
   const [volume, setVolume] = useState(75);
   const [keyvizStyle, setKeyvizStyle] = useState<KeyvizStyle>("mechanical");
@@ -161,7 +161,7 @@ export function App() {
       const profile = isMouse ? mouseProfile : activeSwitch;
       if (profile) {
         mechVibesAudio.volume = volume / 100;
-        mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
+        mechVibesAudio.play(profile, phase, label);
       }
       if (phase === "down") {
         setEventSignal({ kind: "keystroke", nonce: Date.now() + Math.random() });
@@ -321,7 +321,7 @@ export function App() {
               const profile = isMouse ? mouseProfile : activeSwitch;
               if (profile) {
                 mechVibesAudio.volume = volume / 100;
-                mechVibesAudio.play(profile, phase, labelToMechVibesCode(label, isMouse));
+                mechVibesAudio.play(profile, phase, msg.label ?? label);
               }
             }
             if (phase === "down") {

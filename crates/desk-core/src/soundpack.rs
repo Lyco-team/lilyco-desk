@@ -54,8 +54,16 @@ impl MechVibesConfig {
 pub fn builtin_switch_profiles() -> Vec<SwitchProfile> {
     vec![
         SwitchProfile {
+            id: "eg-oreo".to_string(),
+            name: "EG Oreo 麻将音 (MechVibes v3.5 双段 OGG)".to_string(),
+            down_freq_hz: 720,
+            up_freq_hz: 1080,
+            pack_url: Some("/soundpacks/eg-oreo".to_string()),
+            kind: "keyboard".to_string(),
+        },
+        SwitchProfile {
             id: "cherrymx-blue-pbt".to_string(),
-            name: "Cherry MX Blue PBT (Real MechVibes++ OGG)".to_string(),
+            name: "Cherry MX Blue PBT (Real MechVibes OGG)".to_string(),
             down_freq_hz: 1950,
             up_freq_hz: 2650,
             pack_url: Some("/soundpacks/cherrymx-blue-pbt".to_string()),

@@ -197,6 +197,7 @@ struct OkResponse {
         get_brain_status,
         post_brain_chat,
         get_brain_memories,
+        get_brain_profile,
         get_brain_schedules,
         post_brain_schedule,
         post_brain_schedule_toggle,
@@ -264,6 +265,7 @@ struct OkResponse {
         ProviderToolDef,
         RegisterProviderRequest,
         RunAiToolRequest,
+        ProfileEntry,
         UnifiedAiManifest,
         ConfigResponse,
         OkResponse,
@@ -910,6 +912,27 @@ async fn post_brain_chat_stream(
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+struct ProfileEntry {
+    key: String,
+    value: String,
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/brain/profile",
+    responses((status = 200, body = [ProfileEntry]))
+)]
+async fn get_brain_profile(State(state): State<AppState>) -> impl IntoResponse {
+    let list: Vec<ProfileEntry> = state
+        .brain
+        .list_profile()
+        .into_iter()
+        .map(|(key, value)| ProfileEntry { key, value })
+        .collect();
+    Json(list)
+}
+
 #[utoipa::path(
     get,
     path = "/api/brain/memories",
@@ -1164,6 +1187,7 @@ fn build_router(state: AppState) -> Router {
         .route("/api/brain/chat", post(post_brain_chat))
         .route("/api/brain/chat/stream", post(post_brain_chat_stream))
         .route("/api/brain/memories", get(get_brain_memories))
+        .route("/api/brain/profile", get(get_brain_profile))
         .route(
             "/api/brain/schedules",
             get(get_brain_schedules).post(post_brain_schedule),

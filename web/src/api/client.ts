@@ -516,3 +516,29 @@ export async function stopColibriEngine(): Promise<void> {
   const res = await fetch("/api/brain/colibri/stop", { method: "POST" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
 }
+
+export interface ProfileEntry {
+  key: string;
+  value: string;
+}
+
+export interface ProviderManifestSummary {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  default_enabled: boolean;
+  tools: Array<{ name: string; kind: string; description: string }>;
+}
+
+export async function fetchBrainProfile(): Promise<ProfileEntry[]> {
+  const res = await fetch("/api/brain/profile");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ProfileEntry[];
+}
+
+export async function fetchAiProviders(): Promise<ProviderManifestSummary[]> {
+  const res = await fetch("/api/ai/providers");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as ProviderManifestSummary[];
+}

@@ -917,18 +917,19 @@ async fn call_minicpm(
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .ok()?;
+    let short_ctx: String = tool_context.chars().take(280).collect();
     let body = serde_json::json!({
         "model": model,
-        "temperature": 0.35,
-        "max_tokens": 180,
+        "temperature": 0.3,
+        "max_tokens": 120,
         "messages": [
             {
                 "role": "system",
-                "content": "你是明日方舟的阿米娅，称呼用户为博士。严格依据给出的已知事实，用1到2句简短自然的中文直接回答，不要输出标签或多余格式。"
+                "content": format!("你是明日方舟干员阿米娅，称呼用户为博士。请根据以下实时信息直接用一句中文回答博士的问题，不要反问或复述问题。\n{short_ctx}")
             },
             {
                 "role": "user",
-                "content": format!("已知事实：{tool_context}\n博士问：{user_prompt}\n阿米娅回答：")
+                "content": user_prompt
             }
         ]
     });
@@ -940,7 +941,11 @@ async fn call_minicpm(
     val.pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty()
+                && s != user_prompt
+                && !s.trim_end_matches(['？', '?']).eq(user_prompt.trim_end_matches(['？', '?']))
+        })
 }
 
 async fn run_ltime_tool() -> BrainToolStep {

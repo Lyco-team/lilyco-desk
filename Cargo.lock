@@ -842,6 +842,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "serde",
+ "serde_json",
  "tokio",
  "utoipa",
  "xcap",

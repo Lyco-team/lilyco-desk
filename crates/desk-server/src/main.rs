@@ -40,6 +40,10 @@ use desk_tools::{
         RegisterProviderRequest, UnifiedAiManifest,
     },
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
+    tts::{
+        check_tts_status, launch_zonos3_low_priority, stop_zonos3_server, synthesize_tts_audio,
+        TtsSpeakRequest, TtsStatus,
+    },
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
@@ -215,6 +219,10 @@ struct OkResponse {
         get_ai_providers,
         post_ai_provider_register,
         post_ai_tool_run,
+        get_tts_status,
+        post_tts_speak,
+        post_tts_zonos_launch,
+        post_tts_zonos_stop,
         post_kuake_login
     ),
     components(schemas(
@@ -267,6 +275,8 @@ struct OkResponse {
         RunAiToolRequest,
         ProfileEntry,
         UnifiedAiManifest,
+        TtsStatus,
+        TtsSpeakRequest,
         ConfigResponse,
         OkResponse,
         ApiErrorBody
@@ -1157,6 +1167,52 @@ async fn post_ai_tool_run(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/tts/status",
+    responses((status = 200, body = TtsStatus))
+)]
+async fn get_tts_status() -> impl IntoResponse {
+    Json(check_tts_status().await)
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tts/speak",
+    request_body = TtsSpeakRequest,
+    responses((status = 200, description = "Synthesized WAV/MP3 audio stream"), (status = 503, body = ApiErrorBody))
+)]
+async fn post_tts_speak(Json(req): Json<TtsSpeakRequest>) -> impl IntoResponse {
+    match synthesize_tts_audio(&req).await {
+        Ok((ct, bytes)) => ([(header::CONTENT_TYPE, ct)], bytes).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tts/zonos/launch",
+    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+)]
+async fn post_tts_zonos_launch() -> impl IntoResponse {
+    match launch_zonos3_low_priority() {
+        Ok(_) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/tts/zonos/stop",
+    responses((status = 200, body = OkResponse))
+)]
+async fn post_tts_zonos_stop() -> impl IntoResponse {
+    match stop_zonos3_server() {
+        Ok(()) => Json(OkResponse { ok: true }).into_response(),
+        Err(e) => error_response(e).into_response(),
+    }
+}
+
+#[utoipa::path(
     post,
     path = "/api/tools/kuake/login",
     responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
@@ -1216,6 +1272,10 @@ fn build_router(state: AppState) -> Router {
             post(post_ai_provider_register),
         )
         .route("/api/ai/tools/{name}/run", post(post_ai_tool_run))
+        .route("/api/tts/status", get(get_tts_status))
+        .route("/api/tts/speak", post(post_tts_speak))
+        .route("/api/tts/zonos/launch", post(post_tts_zonos_launch))
+        .route("/api/tts/zonos/stop", post(post_tts_zonos_stop))
         .route("/api/tools/kuake/login", post(post_kuake_login))
         .route("/api/clipboard", get(get_clipboard).post(post_clipboard))
         .route("/api/clipboard/sync-os", post(post_clipboard_sync_os))

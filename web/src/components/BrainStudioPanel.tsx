@@ -19,6 +19,7 @@ import {
   ProfileEntry,
   ProviderManifestSummary,
   SecretsStatus,
+  TtsStatus,
   downloadMiniCpmGguf,
   fetchAiProviders,
   fetchBrainMemories,
@@ -27,13 +28,18 @@ import {
   fetchBrainStatus,
   fetchSecretsStatus,
   fetchToolMarket,
+  fetchTtsStatus,
   installMarketTool,
   launchColibriEngine,
   launchEmbeddedLlama,
+  launchZonosTts,
   openKuakeLogin,
   registerCustomTool,
   saveBrainSecrets,
+  speakWithTtsFallback,
+  stopAllTtsPlayback,
   stopColibriEngine,
+  stopZonosTts,
   toggleBrainSchedule,
   triggerAmbientCompanion,
 } from "../api/client";
@@ -90,6 +96,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [marketTools, setMarketTools] = useState<MarketToolSpec[]>([]);
   const [profiles, setProfiles] = useState<ProfileEntry[]>([]);
   const [providers, setProviders] = useState<ProviderManifestSummary[]>([]);
+  const [ttsStatus, setTtsStatus] = useState<TtsStatus | null>(null);
   const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
   const [activePrompt, setActivePrompt] = useState("");
   const [humanTools, setHumanTools] = useState<string[]>([
@@ -116,7 +123,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
 
   const reloadAll = useCallback(async (q = "") => {
     try {
-      const [st, sec, mems, scheds, mkt, profs, provs] = await Promise.all([
+      const [st, sec, mems, scheds, mkt, profs, provs, tts] = await Promise.all([
         fetchBrainStatus(),
         fetchSecretsStatus(),
         fetchBrainMemories(q),
@@ -124,6 +131,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
         fetchToolMarket(),
         fetchBrainProfile(),
         fetchAiProviders(),
+        fetchTtsStatus(),
       ]);
       setStatus(st);
       setSecrets(sec);
@@ -132,6 +140,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
       setMarketTools(mkt);
       setProfiles(profs);
       setProviders(provs);
+      setTtsStatus(tts);
       setEndpoint((prev) => prev || st.minicpm_endpoint);
       setModel((prev) => prev || st.minicpm_model);
     } catch {
@@ -142,6 +151,24 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   useEffect(() => {
     void reloadAll();
   }, [reloadAll]);
+
+  const lastSpokenRef = useRef<string>("");
+
+  // Auto-speak completed AI reply when Human `👂 听力` tool is enabled
+  useEffect(() => {
+    if (!sse.streaming && sse.content && humanTools.includes("hearing")) {
+      if (sse.content !== lastSpokenRef.current) {
+        lastSpokenRef.current = sse.content;
+        void speakWithTtsFallback(sse.content);
+      }
+    }
+  }, [sse.streaming, sse.content, humanTools]);
+
+  useEffect(() => {
+    if (!humanTools.includes("hearing")) {
+      stopAllTtsPlayback();
+    }
+  }, [humanTools]);
 
   const handleAsk = async (text: string, isQuickPrompt = false) => {
     const clean = text.trim();
@@ -456,6 +483,32 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                 className="moji-pill-btn px-3 py-1 text-xs font-medium"
               >
                 切回 MiniCPM (254MB)
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy !== null}
+                onClick={async () => {
+                  setVaultToast(null);
+                  try {
+                    if (ttsStatus?.zonos_online) {
+                      await stopZonosTts();
+                      await reloadAll(memQuery);
+                      setVaultToast("ZONOS3-Mini TTS 已休眠释放内存，已切回零占用浏览器语音兜底");
+                    } else {
+                      await launchZonosTts();
+                      window.setTimeout(() => void reloadAll(memQuery), 1500);
+                      setVaultToast("已低优先级启动 ZONOS3-Mini (0.1B MoE GGML :8001)！");
+                    }
+                  } catch (e) {
+                    const mode = await speakWithTtsFallback("博士，阿米娅语音通道已就绪，随时为您朗读！");
+                    setVaultToast(`${String(e)}（已用 ${mode} 完成语音试听）`);
+                  }
+                }}
+                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+              >
+                {ttsStatus?.zonos_online
+                  ? "🔊 ZONOS3 0.1B TTS 在线 (点击休眠)"
+                  : "🔊 试听 / 启动 ZONOS3 TTS"}
               </button>
               <button
                 type="button"

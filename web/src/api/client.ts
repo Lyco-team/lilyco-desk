@@ -542,3 +542,79 @@ export async function fetchAiProviders(): Promise<ProviderManifestSummary[]> {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as ProviderManifestSummary[];
 }
+
+export interface TtsStatus {
+  zonos_online: boolean;
+  zonos_installed: boolean;
+  tts_endpoint: string;
+  active_backend: string;
+  architecture_note: string;
+}
+
+export async function fetchTtsStatus(): Promise<TtsStatus> {
+  const res = await fetch("/api/tts/status");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as TtsStatus;
+}
+
+export async function launchZonosTts(): Promise<void> {
+  const res = await fetch("/api/tts/zonos/launch", { method: "POST" });
+  if (!res.ok) {
+    const data = (await res.json()) as { message?: string };
+    throw new Error(data.message ?? `HTTP ${res.status}`);
+  }
+}
+
+export async function stopZonosTts(): Promise<void> {
+  const res = await fetch("/api/tts/zonos/stop", { method: "POST" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+}
+
+let activeTtsAudio: HTMLAudioElement | null = null;
+
+export function stopAllTtsPlayback(): void {
+  if (activeTtsAudio) {
+    activeTtsAudio.pause();
+    activeTtsAudio = null;
+  }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+/**
+ * Speak text via local Colibri-style ZONOS3-Mini GGML TTS (`/api/tts/speak`),
+ * seamlessly falling back to browser Web Speech API when local neural TTS is offline.
+ */
+export async function speakWithTtsFallback(text: string): Promise<"zonos3" | "web-speech" | "none"> {
+  const clean = text.trim().slice(0, 320);
+  if (!clean) return "none";
+  stopAllTtsPlayback();
+  try {
+    const res = await fetch("/api/tts/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, voice: "amiya", language: "zh" }),
+    });
+    if (res.ok) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      activeTtsAudio = audio;
+      audio.onended = () => URL.revokeObjectURL(url);
+      await audio.play();
+      return "zonos3";
+    }
+  } catch {
+    /* fall through to browser speech synthesis */
+  }
+  if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    const utt = new SpeechSynthesisUtterance(clean);
+    utt.lang = "zh-CN";
+    utt.rate = 1.05;
+    utt.pitch = 1.12;
+    window.speechSynthesis.speak(utt);
+    return "web-speech";
+  }
+  return "none";
+}

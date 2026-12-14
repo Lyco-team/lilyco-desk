@@ -5,6 +5,7 @@ pub mod chsrc;
 pub mod clipboard;
 pub mod provider;
 pub mod screenshot;
+pub mod tts;
 
 #[cfg(test)]
 mod tests {

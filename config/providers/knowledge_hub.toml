@@ -1,0 +1,26 @@
+id = "knowledge_hub"
+name = "知识百科与实时热点（百度百科 · 维基百科 · 热搜）"
+category = "knowledge"
+description = "为端侧小模型补齐人类级外部知识上下文：查百科词条/成语/网络梗、离线 Kiwix/在线维基百科、全网实时热搜"
+default_enabled = true
+
+[[tools]]
+name = "baike_lookup"
+kind = "http"
+description = "查询百度百科词条、地名、成语、人物或网络梗释义（参数为词条名，如 肥东县 / 明日方舟）"
+endpoint = "https://baike.baidu.com/api/openapi/BaikeLemmaCardApi?scope=103&format=json&appid=379020&bk_key={arg}"
+default_arg = "明日方舟"
+
+[[tools]]
+name = "wiki_lookup"
+kind = "http"
+description = "查询维基百科摘要（优先本机离线 Kiwix :8088，自动兜底中文维基百科，参数为词条名）"
+endpoint = "http://127.0.0.1:8088/search?pattern={arg}"
+fallback_endpoint = "https://zh.wikipedia.org/api/rest_v1/page/summary/{arg}"
+default_arg = "明日方舟"
+
+[[tools]]
+name = "hot_trends"
+kind = "http"
+description = "获取当前全网实时热搜与热门新信息 Top 8（无需参数）"
+endpoint = "https://top.baidu.com/api/board?platform=wise&tab=realtime"

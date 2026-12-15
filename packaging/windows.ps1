@@ -24,9 +24,19 @@ if ($result.ExitCode -ne 0) { throw "MSI install failed $($result.ExitCode)" }
 $root = "$env:ProgramFiles\Lilyco Desk"
 if (!(Test-Path "$root\dist\index.html")) { throw "Missing frontend" }
 if (!(Test-Path "$root\desk-overlay.exe")) { throw "Missing overlay sidecar" }
-$menu = Get-ChildItem ([Environment]::GetFolderPath("Programs")) -Filter "Lilyco Desk.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+# perMachine MSI 的快捷方式落在公共开始菜单 / 公共桌面；同时兼容用户目录（install.ps1 会补用户桌面）
+function Find-Shortcut([string]$filter) {
+  foreach ($dir in @([Environment]::GetFolderPath("CommonPrograms"), [Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("CommonDesktopDirectory"), [Environment]::GetFolderPath("Desktop"))) {
+    if ($dir -and (Test-Path $dir)) {
+      $hit = Get-ChildItem $dir -Filter $filter -ErrorAction SilentlyContinue | Select-Object -First 1
+      if ($hit) { return $hit }
+    }
+  }
+  return $null
+}
+$menu = Find-Shortcut "Lilyco Desk.lnk"
 if (!$menu) { throw "Missing Start Menu shortcut" }
-$desktop = Get-ChildItem ([Environment]::GetFolderPath("Desktop")) -Filter "Lilyco Desk.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+$desktop = Find-Shortcut "Lilyco Desk.lnk"
 if (!$desktop) { throw "Missing Desktop shortcut" }
 $p = Start-Process "$root\lilyco-desk.exe" -PassThru
 try {

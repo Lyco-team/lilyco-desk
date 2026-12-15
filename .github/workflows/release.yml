@@ -83,7 +83,13 @@ jobs:
           ./install/install.ps1 -Version "v$ver" -BaseUrl "$PWD"
           $exe = Join-Path $env:ProgramFiles "Lilyco Desk\lilyco-desk.exe"
           if (!(Test-Path $exe)) { throw "install.ps1 did not install exe" }
-          $desktop = Get-ChildItem ([Environment]::GetFolderPath("Desktop")) -Filter "Lilyco Desk.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          $desktop = $null
+          foreach ($dir in @([Environment]::GetFolderPath("CommonDesktopDirectory"), [Environment]::GetFolderPath("Desktop"))) {
+            if ($dir -and (Test-Path $dir)) {
+              $desktop = Get-ChildItem $dir -Filter "Lilyco Desk.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+              if ($desktop) { break }
+            }
+          }
           if (!$desktop) { throw "install.ps1 did not create desktop shortcut" }
           ./install/install.ps1 -Uninstall
           if (Test-Path $exe) { throw "install.ps1 -Uninstall did not remove exe" }

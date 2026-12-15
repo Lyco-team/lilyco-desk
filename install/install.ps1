@@ -19,10 +19,17 @@ $exeName = "lilyco-desk.exe"
 $dest = Join-Path $env:ProgramFiles $appName
 $exe = Join-Path $dest $exeName
 
+function Get-ShortcutDirs {
+  @(
+    [Environment]::GetFolderPath("CommonPrograms"),
+    [Environment]::GetFolderPath("Programs"),
+    [Environment]::GetFolderPath("CommonDesktopDirectory"),
+    [Environment]::GetFolderPath("Desktop")
+  ) | Where-Object { $_ -and (Test-Path $_) }
+}
+
 function Remove-Shortcuts {
-  $ws = New-Object -ComObject WScript.Shell
-  foreach ($dir in @([Environment]::GetFolderPath("Programs"), [Environment]::GetFolderPath("Desktop"))) {
-    if (-not (Test-Path $dir)) { continue }
+  foreach ($dir in Get-ShortcutDirs) {
     foreach ($name in @($appName, "LilycoDesk")) {
       $lnkPath = Join-Path $dir "$name.lnk"
       if (Test-Path $lnkPath) { Remove-Item $lnkPath -Force -ErrorAction SilentlyContinue }
@@ -86,27 +93,31 @@ if (-not (Test-Path $exe)) { throw "安装后没有找到 $exe" }
 # MSI 已装到 %ProgramFiles%；把安装包副本留在程序目录，方便 install.ps1 -Uninstall 定位
 Copy-Item $msiPath (Join-Path $dest $pkg) -Force
 
-# MSI 自带开始菜单快捷方式；这里补齐桌面快捷方式（中文 Windows 用中文名，失败回退英文名）
-$ws = New-Object -ComObject WScript.Shell
-$desktop = [Environment]::GetFolderPath("Desktop")
-if (Test-Path $desktop) {
-  $saved = $false
-  foreach ($name in @("Lilyco Desk", "LilycoDesk")) {
-    $lnkPath = Join-Path $desktop "$name.lnk"
-    try {
-      $lnk = $ws.CreateShortcut($lnkPath)
-      $lnk.TargetPath = $exe
-      $lnk.WorkingDirectory = $dest
-      $lnk.IconLocation = "$exe,0"
-      $lnk.Description = "Lilyco Desk - Desktop Companion"
-      $lnk.Save()
-      $saved = $true
-      break
-    } catch {
-      Remove-Item $lnkPath -Force -ErrorAction SilentlyContinue
+# MSI 自带开始菜单与公共桌面快捷方式；仅当公共桌面没有快捷方式时，再补一份到当前用户桌面
+$commonDesktop = [Environment]::GetFolderPath("CommonDesktopDirectory")
+$hasDesktop = (Test-Path (Join-Path $commonDesktop "$appName.lnk")) -or (Test-Path (Join-Path ([Environment]::GetFolderPath("Desktop")) "$appName.lnk"))
+if (-not $hasDesktop) {
+  $ws = New-Object -ComObject WScript.Shell
+  $desktop = [Environment]::GetFolderPath("Desktop")
+  if (Test-Path $desktop) {
+    $saved = $false
+    foreach ($name in @("Lilyco Desk", "LilycoDesk")) {
+      $lnkPath = Join-Path $desktop "$name.lnk"
+      try {
+        $lnk = $ws.CreateShortcut($lnkPath)
+        $lnk.TargetPath = $exe
+        $lnk.WorkingDirectory = $dest
+        $lnk.IconLocation = "$exe,0"
+        $lnk.Description = "Lilyco Desk - Desktop Companion"
+        $lnk.Save()
+        $saved = $true
+        break
+      } catch {
+        Remove-Item $lnkPath -Force -ErrorAction SilentlyContinue
+      }
     }
+    if (-not $saved) { throw "无法在 $desktop 创建快捷方式" }
   }
-  if (-not $saved) { throw "无法在 $desktop 创建快捷方式" }
 }
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue

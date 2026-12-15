@@ -117,18 +117,58 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       }
     };
 
+    // 首启兜底：安装版还没有下载任何干员资源时，用随包的 Spine 4.2 示例角色演示，
+    // 而不是在第一屏留一块空白画布 + 报错。
+    const loadBundledDemo = async () => {
+      const base = "/spine/hero/hero";
+      const [jsonRes, atlasRes, img] = await Promise.all([
+        fetch(`${base}-pro.json`),
+        fetch(`${base}.atlas`),
+        loadImage(`${base}.png`),
+      ]);
+      if (!jsonRes.ok || !atlasRes.ok) {
+        throw new Error("bundled Spine demo assets unavailable");
+      }
+      const jsonObj = await jsonRes.json();
+      const atlasText = await atlasRes.text();
+      const atlas = new TextureAtlas(atlasText);
+      for (const page of atlas.pages) page.setTexture(new CanvasTexture(img));
+      const skData = new SkeletonJson(new AtlasAttachmentLoader(atlas)).readSkeletonData(jsonObj);
+      availableAnims = skData.animations.map((a) => a.name);
+      onAnimsRef.current?.(availableAnims);
+      skeleton = new Skeleton(skData);
+      skeleton.setToSetupPose();
+      const sd = new AnimationStateData(skData);
+      sd.defaultMix = 0.14;
+      state = new AnimationState(sd);
+      currentAnim = pickAnim(availableAnims, behaviorRef.current.hooks.idle, /idle/i);
+      state.setAnimation(0, currentAnim, true);
+      runtime = "4.2";
+      scale = transparent ? 0.48 : 0.52;
+      updateStatus(`Bundled Spine 4.2 · hero (${availableAnims.length} animations)`);
+    };
+
     const loadArknights = async (charId: string) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const s38 = (window as unknown as { spine?: any }).spine;
       if (!s38) throw new Error("spine-canvas-3.8.js runtime not loaded");
       const base = `/api/arknights/assets/${encodeURIComponent(charId)}/${encodeURIComponent(charId)}`;
-      const [skelRes, atlasRes, img] = await Promise.all([
-        fetch(`${base}.skel`),
-        fetch(`${base}.atlas`),
-        loadImage(`${base}.png`),
-      ]);
+      let skelRes: Response;
+      let atlasRes: Response;
+      let img: HTMLImageElement;
+      try {
+        [skelRes, atlasRes, img] = await Promise.all([
+          fetch(`${base}.skel`),
+          fetch(`${base}.atlas`),
+          loadImage(`${base}.png`),
+        ]);
+      } catch {
+        await loadBundledDemo();
+        return;
+      }
       if (!skelRes.ok || !atlasRes.ok) {
-        throw new Error(`Operator ${charId} not downloaded yet`);
+        await loadBundledDemo();
+        return;
       }
       const buf = new Uint8Array(await skelRes.arrayBuffer());
       const atlasText = await atlasRes.text();

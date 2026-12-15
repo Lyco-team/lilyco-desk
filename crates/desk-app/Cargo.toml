@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 default = []
-webview = ["dep:tao", "dep:wry"]
+webview = ["dep:tao", "dep:wry", "dep:image"]
 
 [dependencies]
 desk-core = { path = "../desk-core" }
@@ -18,3 +18,4 @@ desk-server = { path = "../desk-server" }
 tokio.workspace = true
 tao = { version = "0.33", optional = true }
 wry = { version = "0.51", optional = true }
+image = { workspace = true, optional = true }

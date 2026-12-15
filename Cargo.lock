@@ -814,6 +814,7 @@ version = "0.1.0"
 dependencies = [
  "desk-core",
  "desk-server",
+ "image",
  "tao",
  "tokio",
  "wry",

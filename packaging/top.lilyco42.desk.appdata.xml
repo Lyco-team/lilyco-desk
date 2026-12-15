@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>top.lilyco42.desk</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Lilyco Desk</name>
+  <summary>Cross-platform desktop companion, keystroke SFX, clipboard history and local AI brain</summary>
+  <summary xml:lang="zh-CN">跨平台桌面桌宠、键音、剪贴板历史与本地 AI 大脑</summary>
+  <description>
+    <p>Lilyco Desk is a local-first desktop companion: animated Spine pet, mechanical keyboard SFX, tactile keyviz, clipboard history, screenshot pinning, mirror/direct-IP probing, and an optional local MiniCPM brain &amp; voice stack.</p>
+    <p xml:lang="zh-CN">Lilyco Desk 是本地优先的桌面搭子：Spine 桌宠、机械键音、按键浮窗、剪贴板历史、截图贴图、换源与直连测速，以及可选的本地 MiniCPM 大脑与语音栈。</p>
+  </description>
+  <launchable type="desktop-id">top.lilyco42.desk.desktop</launchable>
+  <provides>
+    <binary>lilyco-desk</binary>
+  </provides>
+  <categories>
+    <category>Utility</category>
+    <category>Office</category>
+  </categories>
+  <url type="homepage">https://github.com/Lyco-team/lilyco-desk</url>
+  <project_license>Apache-2.0</project_license>
+  <developer>
+    <name>Lilyco</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-15"/>
+  </releases>
+</component>

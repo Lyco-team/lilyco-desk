@@ -14,6 +14,9 @@
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Lilyco Desk" WorkingDirectory="INSTALLFOLDER" Advertise="yes"/>
         </File>
       </Component>
+      <Component Directory="INSTALLFOLDER" Id="DeskOverlay" Guid="*">
+        <File Id="OverlayExe" Source="target\release\desk-overlay.exe" KeyPath="yes"/>
+      </Component>
       <Files Directory="DIST" Include="$(var.Root)\web\dist\**"/>
     </Feature>
   </Package>

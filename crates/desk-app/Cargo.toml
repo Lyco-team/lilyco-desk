@@ -10,7 +10,16 @@ path = "src/main.rs"
 
 [features]
 default = []
-webview = ["dep:tao", "dep:wry", "dep:image"]
+webview = [
+    "dep:tao",
+    "dep:wry",
+    "dep:image",
+    "dep:tray-icon",
+    "dep:windows-sys",
+    "dep:winreg",
+    "dep:objc2-core-foundation",
+    "dep:objc2-app-kit",
+]
 
 [dependencies]
 desk-core = { path = "../desk-core" }
@@ -19,3 +28,19 @@ tokio.workspace = true
 tao = { version = "0.33", optional = true }
 wry = { version = "0.51", optional = true }
 image = { workspace = true, optional = true }
+
+# 系统托盘（仅桌面三平台；Linux 走 ksni 纯 Rust D-Bus StatusNotifierItem）
+[target.'cfg(any(target_os = "windows", target_os = "macos", all(target_os = "linux", not(target_env = "ohos"))))'.dependencies]
+tray-icon = { version = "0.25.1", default-features = false, features = ["ksni"], optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"], optional = true }
+winreg = { version = "0.56", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFRunLoop", "CFDate", "CFCGTypes"], optional = true }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication"], optional = true }
+
+[build-dependencies]
+# 只在 Windows 目标编译时把图标与版本信息编进 exe（见 build.rs）。
+embed-resource = "3"

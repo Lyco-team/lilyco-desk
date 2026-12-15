@@ -9,6 +9,7 @@
 - 🖥️ **[桌面客户端交付文档（DESKTOP_CLIENT.md）](docs/DESKTOP_CLIENT.md)** — 原生 WebView 窗口壳（`crates/desk-app`，二进制 `lilyco-desk`）、`desk-server` 静态托管 + 回环安全闸、运行时数据目录播种、Linux AppImage / Windows MSI / macOS DMG / Android ARM64 APK 打包与 CI GUI 冒烟验证。
 - 🚀 快速启动：`cd web && bun install && bun run build` → `cargo run -p desk-app --features webview`（开发窗口）；`--headless` 只跑本机服务（默认 `127.0.0.1:4895`）。
 - 📦 本机打 AppImage：`cargo build --release -p desk-app --features webview && bash packaging/linux.sh && xvfb-run -a bash packaging/test-linux.sh`。
+- 🧰 一键安装 / 系统托盘 / 快捷方式：`curl -fsSL https://github.com/Lyco-team/lilyco-desk/releases/latest/download/install.sh | bash`（Linux/macOS）或 `irm https://github.com/Lyco-team/lilyco-desk/releases/latest/download/install.ps1 | iex`（Windows）；详见 **[安装与使用教程（INSTALL.md）](docs/INSTALL.md)**。
 
 ## 核心文档
 

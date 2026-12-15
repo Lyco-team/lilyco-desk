@@ -17,6 +17,7 @@ use std::path::PathBuf;
 #[derive(Debug, Clone)]
 struct Cli {
     headless: bool,
+    minimized: bool,
     port: Option<u16>,
     dist: Option<PathBuf>,
     config: Option<PathBuf>,
@@ -26,6 +27,7 @@ struct Cli {
 fn parse_cli() -> Result<Cli, DeskError> {
     let mut cli = Cli {
         headless: false,
+        minimized: false,
         port: None,
         dist: None,
         config: None,
@@ -35,6 +37,7 @@ fn parse_cli() -> Result<Cli, DeskError> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--headless" => cli.headless = true,
+            "--minimized" => cli.minimized = true,
             "--version" | "-V" => {
                 println!("lilyco-desk {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
@@ -90,6 +93,7 @@ fn print_help() {
     println!(
         "lilyco-desk {} —— Lilyco Desk 桌面客户端\n\n  \
          --headless       只跑本机服务，不弹出窗口\n  \
+         --minimized      启动后隐藏到系统托盘（无托盘时回退为显示窗口）\n  \
          --port <N>       监听回环端口（0=自动挑空闲端口，默认 0 窗口模式 / 4895 headless）\n  \
          --dist <DIR>     前端静态目录（默认找 exe 旁 dist/ 或源码树 web/dist）\n  \
          --config <FILE>  外置配置（默认 DESK_HOME/config/desk.toml → DESK_CONFIG → config/desk.toml → 内嵌）\n  \
@@ -116,11 +120,15 @@ fn build_options(cli: &Cli, windowed: bool) -> Options {
 }
 
 #[cfg(feature = "webview")]
+mod tray;
+
+#[cfg(feature = "webview")]
 mod desktop {
+    use super::tray::{Labels, Session, TrayAction};
     use super::{build_options, Cli};
     use desk_core::error::DeskError;
     use desk_server::serve_ready;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tao::{
         dpi::LogicalSize,
         event::{Event, WindowEvent},
@@ -166,6 +174,30 @@ mod desktop {
         });
     }
 
+    /// 通过本机回环 API 拉起置顶桌宠 sidecar（与前端按钮走同一条路径）。
+    fn request_overlay(port: u16) {
+        use std::io::Write;
+        use std::net::TcpStream;
+        let body = format!("{{\"operator_id\":null,\"ui_url\":\"http://127.0.0.1:{port}\"}}");
+        let request = format!(
+            "POST /api/pet/overlay/launch HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        std::thread::spawn(move || {
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(2)) else {
+                eprintln!("[lilyco-desk] 置顶桌宠启动失败：无法连接本机服务");
+                return;
+            };
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+            if let Err(e) = stream.write_all(request.as_bytes()) {
+                eprintln!("[lilyco-desk] 置顶桌宠请求失败: {e}");
+            }
+        });
+    }
+
     pub fn run(cli: &Cli) -> Result<(), DeskError> {
         let (tx, rx) = std::sync::mpsc::channel::<Result<u16, DeskError>>();
         let opts = build_options(cli, true);
@@ -199,11 +231,23 @@ mod desktop {
         let entry = format!("http://127.0.0.1:{port}/");
         let allowed_prefix = entry.clone();
         let event_loop = EventLoop::new();
+
+        // 托盘是锦上添花：不可用时（无桌面 / 无 StatusNotifierWatcher 等）
+        // 只打一行日志并降级为普通窗口模式。
+        let tray = match Session::build(&Labels::load()) {
+            Ok(session) => Some(session),
+            Err(e) => {
+                eprintln!("[lilyco-desk] 系统托盘不可用（{e}），继续以普通窗口模式运行");
+                None
+            }
+        };
+        let start_hidden = cli.minimized && tray.is_some();
         let window = WindowBuilder::new()
             .with_title("Lilyco Desk")
             .with_window_icon(window_icon())
             .with_inner_size(LogicalSize::new(1200.0, 820.0))
             .with_min_inner_size(LogicalSize::new(360.0, 560.0))
+            .with_visible(!start_hidden)
             .build(&event_loop)
             .map_err(|e| failure(format!("创建窗口失败: {e}")))?;
 
@@ -244,13 +288,32 @@ mod desktop {
             .map_err(|e| failure(format!("创建 WebView 失败: {e}")))?;
 
         event_loop.run(move |event, _, flow| {
-            *flow = ControlFlow::Wait;
+            *flow = ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(40));
             if let Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } = event
             {
-                *flow = ControlFlow::Exit;
+                if tray.is_some() {
+                    // 有托盘时关闭按钮隐藏主窗口，托盘「退出」才真正结束进程。
+                    window.set_visible(false);
+                } else {
+                    *flow = ControlFlow::Exit;
+                }
+            }
+            if let Some(session) = &tray {
+                for action in session.poll() {
+                    match action {
+                        TrayAction::Open => {
+                            window.set_minimized(false);
+                            window.set_visible(true);
+                            window.set_focus();
+                        }
+                        TrayAction::Overlay => request_overlay(port),
+                        TrayAction::ToggleAutostart => session.toggle_autostart(),
+                        TrayAction::Quit => *flow = ControlFlow::Exit,
+                    }
+                }
             }
         });
     }

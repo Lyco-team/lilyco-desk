@@ -41,11 +41,11 @@ use desk_tools::{
     },
     screenshot::{capture_monitor, list_monitors, MonitorSummary, ScreenshotResult},
     tts::{
-        check_tts_status, launch_zonos3_low_priority, learn_voice_reference, reference_status,
-        sherpa_diagnostics, stop_zonos3_server, synthesize_tts_audio, synthesize_tts_with_meta,
-        transcribe_url, transcribe_wav_base64, AsrTranscript, AsrTranscribeRequest, AsrUrlRequest,
-        LearnVoiceRequest, LearnVoiceResp, ReferenceSampleInfo, ReferenceStatus, TtsSpeakMeta, TtsSpeakRequest,
-        TtsStatus,
+        asr_status, check_tts_status, launch_zonos3_low_priority, learn_voice_reference,
+        reference_status, sherpa_diagnostics, stop_zonos3_server, synthesize_tts_audio,
+        synthesize_tts_with_meta, transcribe_url, transcribe_wav_base64, AsrStatus, AsrTranscript,
+        AsrTranscribeRequest, AsrUrlRequest, LearnVoiceRequest, LearnVoiceResp, ReferenceSampleInfo,
+        ReferenceStatus, TtsDiagnostics, TtsSpeakMeta, TtsSpeakRequest, TtsStatus,
     },
 };
 use futures_util::{SinkExt, StreamExt};
@@ -226,6 +226,7 @@ struct OkResponse {
         post_tts_speak,
         post_tts_zonos_launch,
         post_tts_zonos_stop,
+        get_tts_diagnostics,
         post_tts_speak_meta,
         get_tts_reference,
         post_tts_reference_learn,
@@ -287,6 +288,8 @@ struct OkResponse {
         TtsStatus,
         TtsSpeakRequest,
         TtsSpeakMeta,
+        TtsDiagnostics,
+        AsrStatus,
         ReferenceStatus,
         ReferenceSampleInfo,
         LearnVoiceRequest,
@@ -1232,7 +1235,7 @@ async fn post_tts_zonos_stop() -> impl IntoResponse {
 #[utoipa::path(
     get,
     path = "/api/tts/diagnostics",
-    responses((status = 200, description = "sherpa-onnx dlopen runtime, model folders & paths"))
+    responses((status = 200, body = TtsDiagnostics))
 )]
 async fn get_tts_diagnostics() -> impl IntoResponse {
     Json(sherpa_diagnostics())
@@ -1282,16 +1285,10 @@ async fn post_tts_reference_learn(Json(req): Json<LearnVoiceRequest>) -> impl In
 #[utoipa::path(
     get,
     path = "/api/asr/status",
-    responses((status = 200, description = "SenseVoice ASR availability"))
+    responses((status = 200, body = AsrStatus))
 )]
 async fn get_asr_status() -> impl IntoResponse {
-    let diag = sherpa_diagnostics();
-    Json(serde_json::json!({
-        "installed": diag["sensevoice_installed"],
-        "runtime_available": diag["runtime_available"],
-        "model": diag["sensevoice_dir"],
-        "engine": "SenseVoiceSmall-int8 (sherpa-onnx in-process, zh/yue/en/ja/ko + ITN + emotion)"
-    }))
+    Json(asr_status())
 }
 
 #[utoipa::path(

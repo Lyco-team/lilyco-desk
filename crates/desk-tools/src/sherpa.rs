@@ -9,6 +9,7 @@
 //! 结构体布局与 `sherpa-onnx` 2.0.1 `c-api.h` 一致（x86_64/aarch64 Linux 64-bit），
 //! 单元测试通过 `size_of` 断言 ABI 大小。
 
+use desk_core::config::VoiceConfig;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -18,6 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 // ────────────────────────────────────────────────────────────────────────────
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsVitsModelConfig {
     model: *const c_char,
     lexicon: *const c_char,
@@ -30,6 +32,7 @@ struct OfflineTtsVitsModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsMatchaModelConfig {
     acoustic_model: *const c_char,
     vocoder: *const c_char,
@@ -42,6 +45,7 @@ struct OfflineTtsMatchaModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsKokoroModelConfig {
     model: *const c_char,
     voices: *const c_char,
@@ -54,6 +58,7 @@ struct OfflineTtsKokoroModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsKittenModelConfig {
     model: *const c_char,
     voices: *const c_char,
@@ -64,6 +69,7 @@ struct OfflineTtsKittenModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsZipvoiceModelConfig {
     tokens: *const c_char,
     encoder: *const c_char,
@@ -78,6 +84,7 @@ struct OfflineTtsZipvoiceModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsPocketModelConfig {
     lm_flow: *const c_char,
     lm_main: *const c_char,
@@ -90,6 +97,7 @@ struct OfflineTtsPocketModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsSupertonicModelConfig {
     duration_predictor: *const c_char,
     text_encoder: *const c_char,
@@ -101,6 +109,7 @@ struct OfflineTtsSupertonicModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsModelConfig {
     vits: OfflineTtsVitsModelConfig,
     num_threads: i32,
@@ -115,6 +124,7 @@ struct OfflineTtsModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTtsConfig {
     model: OfflineTtsModelConfig,
     rule_fsts: *const c_char,
@@ -124,6 +134,7 @@ struct OfflineTtsConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct GenerationConfig {
     silence_scale: f32,
     speed: f32,
@@ -143,6 +154,7 @@ struct GenerationConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct GeneratedAudio {
     samples: *const f32,
     n: i32,
@@ -150,12 +162,14 @@ struct GeneratedAudio {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct FeatureConfig {
     sample_rate: i32,
     feature_dim: i32,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTransducerModelConfig {
     encoder: *const c_char,
     decoder: *const c_char,
@@ -163,16 +177,19 @@ struct OfflineTransducerModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineParaformerModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineNemoEncDecCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineWhisperModelConfig {
     encoder: *const c_char,
     decoder: *const c_char,
@@ -184,11 +201,13 @@ struct OfflineWhisperModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTdnnModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineSenseVoiceModelConfig {
     model: *const c_char,
     language: *const c_char,
@@ -196,6 +215,7 @@ struct OfflineSenseVoiceModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineMoonshineModelConfig {
     preprocessor: *const c_char,
     encoder: *const c_char,
@@ -205,22 +225,26 @@ struct OfflineMoonshineModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineFireRedAsrModelConfig {
     encoder: *const c_char,
     decoder: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineDolphinModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineZipformerCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineCanaryModelConfig {
     encoder: *const c_char,
     decoder: *const c_char,
@@ -230,21 +254,25 @@ struct OfflineCanaryModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineWenetCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineOmnilingualAsrCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineMedAsrCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineFunAsrNanoModelConfig {
     encoder_adaptor: *const c_char,
     llm: *const c_char,
@@ -262,11 +290,13 @@ struct OfflineFunAsrNanoModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineFireRedAsrCtcModelConfig {
     model: *const c_char,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineQwen3AsrModelConfig {
     conv_frontend: *const c_char,
     encoder: *const c_char,
@@ -281,6 +311,7 @@ struct OfflineQwen3AsrModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineCohereTranscribeModelConfig {
     encoder: *const c_char,
     decoder: *const c_char,
@@ -290,6 +321,7 @@ struct OfflineCohereTranscribeModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineModelConfig {
     transducer: OfflineTransducerModelConfig,
     paraformer: OfflineParaformerModelConfig,
@@ -320,12 +352,14 @@ struct OfflineModelConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineLmConfig {
     model: *const c_char,
     scale: f32,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct HomophoneReplacerConfig {
     dict_dir: *const c_char,
     lexicon: *const c_char,
@@ -333,12 +367,14 @@ struct HomophoneReplacerConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineCtcFstDecoderConfig {
     graph: *const c_char,
     max_active: i32,
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineRecognizerConfig {
     feat_config: FeatureConfig,
     model_config: OfflineModelConfig,
@@ -355,6 +391,7 @@ struct OfflineRecognizerConfig {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineRecognizerResult {
     text: *const c_char,
     timestamps: *const f32,
@@ -375,14 +412,17 @@ struct OfflineRecognizerResult {
 }
 
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineTts {
     _private: [u8; 0],
 }
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineRecognizer {
     _private: [u8; 0],
 }
 #[repr(C)]
+// rule-of-4 例外：sherpa-onnx C API ABI 镜像，字段数由 c-api.h 布局决定
 struct OfflineStream {
     _private: [u8; 0],
 }
@@ -424,49 +464,109 @@ unsafe impl Sync for SherpaApi {}
 
 fn user_home() -> PathBuf {
     std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn candidate_lib_paths() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(file) = std::env::var("SHERPA_ONNX_LIB") {
-        out.push(PathBuf::from(file));
+fn expand_tilde(raw: &str) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/") {
+        return user_home().join(rest);
     }
-    if let Ok(dir) = std::env::var("SHERPA_ONNX_LIB_DIR") {
-        out.push(PathBuf::from(&dir).join("libsherpa-onnx-c-api.so"));
+    if raw == "~" {
+        return user_home();
     }
-    let home = user_home();
-    let tts_lab_glob = home.join("tts-lab/.venv/lib");
-    if let Ok(vers) = std::fs::read_dir(&tts_lab_glob) {
-        for v in vers.flatten() {
-            out.push(
-                v.path()
-                    .join("site-packages/sherpa_onnx/lib/libsherpa-onnx-c-api.so"),
-            );
-        }
-    }
-    // sherpa-onnx-linux-x64 node package (installed globally via pnpm in this machine)
-    let pnpm = home.join(".local/share/pnpm/global");
-    if let Ok(vers) = std::fs::read_dir(&pnpm) {
-        for v in vers.flatten() {
-            let pnpm_dir = v.path().join("node_modules/.pnpm");
-            if let Ok(entries) = std::fs::read_dir(&pnpm_dir) {
-                for e in entries.flatten() {
-                    let name = e.file_name().to_string_lossy().to_string();
-                    if name.starts_with("sherpa-onnx-linux-x64") {
-                        out.push(
-                            e.path()
-                                .join("node_modules/sherpa-onnx-linux-x64/libsherpa-onnx-c-api.so"),
-                        );
+    PathBuf::from(raw)
+}
+
+/// Expand a simple glob pattern (only `*` path segments) into existing file paths.
+fn expand_glob(pattern: &str) -> Vec<PathBuf> {
+    let expanded = expand_tilde(pattern);
+    let mut current = vec![expanded];
+    let mut depth = 0usize;
+    while depth < 12 {
+        let mut next = Vec::new();
+        let mut had_glob = false;
+        for path in current {
+            let comps: Vec<_> = path.components().collect();
+            let star_pos = comps.iter().position(|c| {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .contains('*')
+            });
+            if let Some(idx) = star_pos {
+                had_glob = true;
+                let prefix: PathBuf = comps[..idx].iter().collect();
+                let pattern_part = comps[idx].as_os_str().to_string_lossy().to_string();
+                let suffix: PathBuf = comps[idx + 1..].iter().collect();
+                if let Ok(entries) = std::fs::read_dir(&prefix) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if wildcard_match(&pattern_part, &name) {
+                            let mut candidate = prefix.join(&name);
+                            if !suffix.as_os_str().is_empty() {
+                                candidate = candidate.join(&suffix);
+                            }
+                            next.push(candidate);
+                        }
                     }
                 }
+            } else {
+                next.push(path);
             }
         }
+        current = next;
+        if !had_glob || current.is_empty() {
+            break;
+        }
+        depth += 1;
     }
-    out.push(home.join("local_models/sherpa-onnx/lib/libsherpa-onnx-c-api.so"));
-    out.push(PathBuf::from("local_models/sherpa-onnx/lib/libsherpa-onnx-c-api.so"));
+    current
+}
+
+/// Minimal `*` wildcard matcher (anchored, supports any number of `*`).
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let starts_anchored = !pattern.starts_with('*');
+    let ends_anchored = !pattern.ends_with('*');
+    let mut rest = text;
+    if starts_anchored {
+        if !rest.starts_with(parts[0]) {
+            return false;
+        }
+        rest = &rest[parts[0].len()..];
+    }
+    for (idx, part) in parts.iter().enumerate().skip(1) {
+        if part.is_empty() {
+            continue;
+        }
+        if ends_anchored && idx == parts.len() - 1 {
+            return rest.ends_with(part);
+        }
+        match rest.find(part) {
+            Some(pos) => rest = &rest[pos + part.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
+fn candidate_lib_paths() -> Vec<PathBuf> {
+    let cfg = &VoiceConfig::runtime().paths;
+    let mut out = Vec::new();
+    if let Ok(file) = std::env::var(&cfg.sherpa_lib_env) {
+        out.push(PathBuf::from(file));
+    }
+    if let Ok(dir) = std::env::var(&cfg.sherpa_lib_dir_env) {
+        out.push(PathBuf::from(&dir).join(&VoiceConfig::runtime().ffi.lib_filename));
+    }
+    for pattern in &cfg.lib_candidates {
+        out.extend(expand_glob(pattern));
+    }
     out
 }
 
@@ -653,6 +753,7 @@ fn read_number_at(chars: &[char], start: usize) -> Option<(String, usize)> {
 /// dates / times / decimals / percentages / long phone numbers handled explicitly), plus
 /// common symbol replacements. This fixes both Kokoro OOV digits and ZipVoice dropping digits.
 pub fn normalize_zh_text(input: &str) -> String {
+    let ncfg = &VoiceConfig::runtime().normalize;
     let chars: Vec<char> = input.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -660,10 +761,12 @@ pub fn normalize_zh_text(input: &str) -> String {
         let c = chars[i];
         if !(is_ascii_digit(c) || (c == '.' && i + 1 < chars.len() && is_ascii_digit(chars[i + 1])))
         {
-            match c {
-                '*' | '`' | '#' | '>' | '~' => {}
-                '℃' => out.push_str("摄氏度"),
-                _ => out.push(c),
+            if ncfg.filter_chars.contains(c) {
+                // dropped per config/voice.toml [normalize].filter_chars
+            } else if let Some(repl) = ncfg.symbol_replacements.get(&c.to_string()) {
+                out.push_str(repl);
+            } else {
+                out.push(c);
             }
             i += 1;
             continue;
@@ -683,12 +786,13 @@ pub fn normalize_zh_text(input: &str) -> String {
             continue;
         }
         // 2025-06-18 style ISO date
-        if raw.len() == 4 && !raw.contains('.') && tail_has('-') {
-            let rest: String = chars[end + 1..].iter().take(5).collect();
+        if raw.len() == ncfg.iso_date_len && !raw.contains('.') && tail_has('-') {
+            let tail_len = ncfg.iso_date_tail_len;
+            let rest: String = chars[end + 1..].iter().take(tail_len).collect();
             let parts: Vec<&str> = rest.split('-').collect();
             if parts.len() == 2
-                && parts[0].len() == 2
-                && parts[1].len() == 2
+                && parts[0].len() == ncfg.iso_date_part_len
+                && parts[1].len() == ncfg.iso_date_part_len
                 && parts.iter().all(|p| p.chars().all(is_ascii_digit))
             {
                 out.push_str(&digits_to_zh(&raw));
@@ -697,7 +801,7 @@ pub fn normalize_zh_text(input: &str) -> String {
                 out.push('月');
                 out.push_str(&number_to_zh(parts[1]));
                 out.push('日');
-                i = end + 1 + 5;
+                i = end + 1 + tail_len;
                 continue;
             }
         }
@@ -709,13 +813,13 @@ pub fn normalize_zh_text(input: &str) -> String {
             continue;
         }
         // Time 2点30分 / 2:30
-        if !raw.contains('.') && raw.len() <= 2 && (tail_has('点') || tail_has(':')) {
+        if !raw.contains('.') && raw.len() <= ncfg.short_time_max_len && (tail_has('点') || tail_has(':')) {
             let hour: u64 = raw.parse().unwrap_or(0);
             out.push_str(&int_to_zh(hour));
             out.push('点');
             end += 1;
             if let Some((min_raw, min_end)) = read_number_at(&chars, end) {
-                if !min_raw.contains('.') && min_raw.len() <= 2 {
+                if !min_raw.contains('.') && min_raw.len() <= ncfg.short_time_max_len {
                     if let Ok(min) = min_raw.parse::<u64>() {
                         if min > 0 {
                             if min < 10 {
@@ -740,8 +844,8 @@ pub fn normalize_zh_text(input: &str) -> String {
             i = end;
             continue;
         }
-        // Long phone / ID (>7 digits) read digit-by-digit
-        if raw.len() >= 8 {
+        // Long phone / ID read digit-by-digit
+        if raw.len() >= ncfg.long_number_digits {
             out.push_str(&digits_to_zh(&raw));
             i = end;
             continue;
@@ -756,11 +860,16 @@ pub fn normalize_zh_text(input: &str) -> String {
 
 /// Split text into chunks by sentence punctuation, each roughly `max_chars` long.
 pub fn split_chunks(text: &str, max_chars: usize) -> Vec<String> {
+    let endings: Vec<char> = VoiceConfig::runtime()
+        .normalize
+        .sentence_endings
+        .chars()
+        .collect();
     let mut sentences = Vec::new();
     let mut cur = String::new();
     for ch in text.chars() {
         cur.push(ch);
-        if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';' | '\n') {
+        if endings.contains(&ch) {
             let t = cur.trim();
             if !t.is_empty() {
                 sentences.push(t.to_string());
@@ -900,8 +1009,9 @@ pub fn resample_linear(samples: &[f32], src_sr: u32, dst_sr: u32) -> Vec<f32> {
 #[cfg(target_os = "linux")]
 fn lower_current_thread_priority() {
     // Colibri-style zero-interference: nice 19 for the inference thread only.
+    let nice = VoiceConfig::runtime().ffi.nice_level;
     unsafe {
-        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        libc::setpriority(libc::PRIO_PROCESS, 0, nice);
     }
 }
 
@@ -909,11 +1019,14 @@ fn lower_current_thread_priority() {
 fn lower_current_thread_priority() {}
 
 fn default_threads() -> i32 {
-    std::env::var("SHERPA_NUM_THREADS")
+    let cfg = &VoiceConfig::runtime();
+    let def = cfg.ffi.default_threads;
+    let max = cfg.ffi.max_threads;
+    std::env::var(&cfg.paths.threads_env)
         .ok()
         .and_then(|v| v.parse::<i32>().ok())
-        .filter(|v| (1..=16).contains(v))
-        .unwrap_or(4)
+        .filter(|v| (1..=max).contains(v))
+        .unwrap_or(def)
 }
 
 fn cstring(s: &str) -> Result<CString, String> {
@@ -944,20 +1057,23 @@ impl Drop for TtsEngine {
 impl TtsEngine {
     pub fn create_kokoro(dir: &Path) -> Result<Self, String> {
         let api = api()?;
-        let model = cpath(&dir.join("model.onnx"))?;
-        let voices = cpath(&dir.join("voices.bin"))?;
-        let tokens = cpath(&dir.join("tokens.txt"))?;
-        let data_dir = cpath(&dir.join("espeak-ng-data"))?;
-        let dict_dir = cpath(&dir.join("dict"))?;
-        let lexicon = cstring(&format!(
-            "{},{}",
-            dir.join("lexicon-us-en.txt").display(),
-            dir.join("lexicon-zh.txt").display()
-        ))?;
-        let lang = cstring("zh")?;
+        let vc = VoiceConfig::runtime();
+        let kcfg = &vc.kokoro;
+        let model = cpath(&dir.join(&kcfg.model_file))?;
+        let voices = cpath(&dir.join(&kcfg.voices_file))?;
+        let tokens = cpath(&dir.join(&kcfg.tokens_file))?;
+        let data_dir = cpath(&dir.join(&kcfg.data_dir))?;
+        let dict_dir = cpath(&dir.join(&kcfg.dict_dir))?;
+        let lexicons: Vec<String> = kcfg
+            .lexicons
+            .iter()
+            .map(|f| dir.join(f).to_string_lossy().to_string())
+            .collect();
+        let lexicon = cstring(&lexicons.join(","))?;
+        let lang = cstring(&kcfg.lang)?;
         let provider = cstring("cpu")?;
         let rule_fsts = {
-            let fst = dir.join("number-zh.fst");
+            let fst = dir.join(&kcfg.rule_fst);
             if fst.is_file() {
                 cpath(&fst)?
             } else {
@@ -965,8 +1081,8 @@ impl TtsEngine {
             }
         };
         let mut cfg: OfflineTtsConfig = unsafe { std::mem::zeroed() };
-        cfg.max_num_sentences = 1;
-        cfg.silence_scale = 0.2;
+        cfg.max_num_sentences = vc.ffi.max_num_sentences;
+        cfg.silence_scale = vc.ffi.silence_scale;
         cfg.rule_fsts = rule_fsts.as_ptr();
         cfg.model.num_threads = default_threads();
         cfg.model.provider = provider.as_ptr();
@@ -977,7 +1093,7 @@ impl TtsEngine {
         cfg.model.kokoro.dict_dir = dict_dir.as_ptr();
         cfg.model.kokoro.lexicon = lexicon.as_ptr();
         cfg.model.kokoro.lang = lang.as_ptr();
-        cfg.model.kokoro.length_scale = 1.0;
+        cfg.model.kokoro.length_scale = kcfg.length_scale;
         let ptr = unsafe { (api.create_tts)(&cfg) };
         if ptr.is_null() {
             return Err(format!("SherpaOnnxCreateOfflineTts(kokoro) 返回 NULL: {}", dir.display()));
@@ -994,13 +1110,15 @@ impl TtsEngine {
 
     pub fn create_zipvoice(dir: &Path) -> Result<Self, String> {
         let api = api()?;
-        let tokens = cpath(&dir.join("tokens.txt"))?;
-        let encoder = cpath(&dir.join("encoder.int8.onnx"))?;
-        let decoder = cpath(&dir.join("decoder.int8.onnx"))?;
-        let vocoder = cpath(&dir.join("vocos_24khz.onnx"))?;
-        let data_dir = cpath(&dir.join("espeak-ng-data"))?;
+        let vc = VoiceConfig::runtime();
+        let zcfg = &vc.zipvoice;
+        let tokens = cpath(&dir.join(&zcfg.tokens_file))?;
+        let encoder = cpath(&dir.join(&zcfg.encoder_file))?;
+        let decoder = cpath(&dir.join(&zcfg.decoder_file))?;
+        let vocoder = cpath(&dir.join(&zcfg.vocoder_file))?;
+        let data_dir = cpath(&dir.join(&zcfg.data_dir))?;
         let lexicon = {
-            let p = dir.join("lexicon.txt");
+            let p = dir.join(&zcfg.lexicon_file);
             if p.is_file() {
                 cpath(&p)?
             } else {
@@ -1009,8 +1127,8 @@ impl TtsEngine {
         };
         let provider = cstring("cpu")?;
         let mut cfg: OfflineTtsConfig = unsafe { std::mem::zeroed() };
-        cfg.max_num_sentences = 1;
-        cfg.silence_scale = 0.2;
+        cfg.max_num_sentences = vc.ffi.max_num_sentences;
+        cfg.silence_scale = vc.ffi.silence_scale;
         cfg.rule_fsts = std::ptr::null();
         cfg.model.num_threads = default_threads();
         cfg.model.provider = provider.as_ptr();
@@ -1020,10 +1138,10 @@ impl TtsEngine {
         cfg.model.zipvoice.vocoder = vocoder.as_ptr();
         cfg.model.zipvoice.data_dir = data_dir.as_ptr();
         cfg.model.zipvoice.lexicon = lexicon.as_ptr();
-        cfg.model.zipvoice.feat_scale = 0.1;
-        cfg.model.zipvoice.t_shift = 0.5;
-        cfg.model.zipvoice.target_rms = 0.1;
-        cfg.model.zipvoice.guidance_scale = 1.0;
+        cfg.model.zipvoice.feat_scale = zcfg.feat_scale;
+        cfg.model.zipvoice.t_shift = zcfg.t_shift;
+        cfg.model.zipvoice.target_rms = zcfg.target_rms;
+        cfg.model.zipvoice.guidance_scale = zcfg.guidance_scale;
         let ptr = unsafe { (api.create_tts)(&cfg) };
         if ptr.is_null() {
             return Err(format!(
@@ -1043,10 +1161,11 @@ impl TtsEngine {
 
     /// Generate with Kokoro (or generic) using `sid` + `speed`.
     pub fn generate_simple(&self, text: &str, sid: i32, speed: f32) -> Result<(Vec<f32>, u32), String> {
+        let vc = VoiceConfig::runtime();
         let text_c = cstring(text)?;
         let mut gen: GenerationConfig = unsafe { std::mem::zeroed() };
-        gen.silence_scale = 0.2;
-        gen.speed = speed.clamp(0.5, 2.0);
+        gen.silence_scale = vc.ffi.silence_scale;
+        gen.speed = speed.clamp(vc.tts.min_speed, vc.tts.max_speed);
         gen.sid = sid;
         let audio = unsafe {
             (self.api.tts_generate)(
@@ -1077,26 +1196,19 @@ impl TtsEngine {
     }
 
     /// Zero-shot clone with ZipVoice: `reference_text` + 16k mono `reference_audio`.
-    pub fn generate_zip(
-        &self,
-        text: &str,
-        reference_text: &str,
-        reference_audio: &[f32],
-        reference_sr: u32,
-        speed: f32,
-        num_steps: i32,
-    ) -> Result<(Vec<f32>, u32), String> {
-        let text_c = cstring(text)?;
-        let ref_text_c = cstring(reference_text)?;
+    pub fn generate_zip(&self, input: &ZipGenInput<'_>) -> Result<(Vec<f32>, u32), String> {
+        let vc = VoiceConfig::runtime();
+        let text_c = cstring(input.text)?;
+        let ref_text_c = cstring(input.reference_text)?;
         let mut gen: GenerationConfig = unsafe { std::mem::zeroed() };
-        gen.silence_scale = 0.2;
-        gen.speed = speed.clamp(0.5, 2.0);
+        gen.silence_scale = vc.ffi.silence_scale;
+        gen.speed = input.speed.clamp(vc.tts.min_speed, vc.tts.max_speed);
         gen.sid = 0;
-        gen.reference_audio = reference_audio.as_ptr();
-        gen.reference_audio_len = reference_audio.len() as i32;
-        gen.reference_sample_rate = reference_sr as i32;
+        gen.reference_audio = input.reference_audio.as_ptr();
+        gen.reference_audio_len = input.reference_audio.len() as i32;
+        gen.reference_sample_rate = input.reference_sr as i32;
         gen.reference_text = ref_text_c.as_ptr();
-        gen.num_steps = num_steps.clamp(2, 16);
+        gen.num_steps = input.num_steps.clamp(2, 16);
         let audio = unsafe {
             (self.api.tts_generate)(
                 self.ptr,
@@ -1124,6 +1236,26 @@ impl TtsEngine {
         }
         Ok((samples, sr))
     }
+
+}
+
+/// Input bundle for ZipVoice zero-shot generation (encapsulates 6 logical args).
+pub struct ZipGenInput<'a> {
+    pub text: &'a str,
+    pub reference_text: &'a str,
+    pub reference_audio: &'a [f32],
+    pub reference_sr: u32,
+    pub speed: f32,
+    pub num_steps: i32,
+}
+
+/// Raw SenseVoice result (text, language, emotion, event) without tuple blur.
+#[derive(Debug, Clone, Default)]
+pub struct AsrRawResult {
+    pub text: String,
+    pub language: String,
+    pub emotion: String,
+    pub event: String,
 }
 
 pub struct AsrEngine {
@@ -1143,20 +1275,22 @@ impl Drop for AsrEngine {
 impl AsrEngine {
     pub fn create_sensevoice(dir: &Path, language: &str) -> Result<Self, String> {
         let api = api()?;
-        let model = cpath(&dir.join("model.int8.onnx"))?;
-        let tokens = cpath(&dir.join("tokens.txt"))?;
+        let vc = VoiceConfig::runtime();
+        let scfg = &vc.sensevoice;
+        let model = cpath(&dir.join(&scfg.model_file))?;
+        let tokens = cpath(&dir.join(&scfg.tokens_file))?;
         let lang = cstring(language)?;
         let provider = cstring("cpu")?;
-        let decoding = cstring("greedy_search")?;
+        let decoding = cstring(&scfg.decoding_method)?;
         let mut cfg: OfflineRecognizerConfig = unsafe { std::mem::zeroed() };
-        cfg.feat_config.sample_rate = 16000;
-        cfg.feat_config.feature_dim = 80;
+        cfg.feat_config.sample_rate = scfg.sample_rate;
+        cfg.feat_config.feature_dim = scfg.feature_dim;
         cfg.model_config.tokens = tokens.as_ptr();
         cfg.model_config.num_threads = default_threads();
         cfg.model_config.provider = provider.as_ptr();
         cfg.model_config.sense_voice.model = model.as_ptr();
         cfg.model_config.sense_voice.language = lang.as_ptr();
-        cfg.model_config.sense_voice.use_itn = 1;
+        cfg.model_config.sense_voice.use_itn = scfg.use_itn;
         cfg.decoding_method = decoding.as_ptr();
         let ptr = unsafe { (api.create_recognizer)(&cfg) };
         if ptr.is_null() {
@@ -1168,8 +1302,8 @@ impl AsrEngine {
         Ok(Self { api, ptr })
     }
 
-    /// Transcribe 16k mono f32 samples. Returns (text, lang, emotion, event).
-    pub fn transcribe_16k(&self, samples: &[f32]) -> Result<(String, String, String, String), String> {
+    /// Transcribe 16k mono f32 samples into structured text/lang/emotion/event.
+    pub fn transcribe_16k(&self, samples: &[f32]) -> Result<AsrRawResult, String> {
         let stream = unsafe { (self.api.create_stream)(self.ptr) };
         if stream.is_null() {
             return Err("SherpaOnnxCreateOfflineStream 返回 NULL".to_string());
@@ -1189,12 +1323,12 @@ impl AsrEngine {
                     CStr::from_ptr(p).to_string_lossy().trim().to_string()
                 }
             };
-            let out = (
-                read((*res).text),
-                read((*res).lang),
-                read((*res).emotion),
-                read((*res).event),
-            );
+            let out = AsrRawResult {
+                text: read((*res).text),
+                language: read((*res).lang),
+                emotion: read((*res).emotion),
+                event: read((*res).event),
+            };
             (self.api.destroy_result)(res);
             (self.api.destroy_stream)(stream);
             Ok(out)

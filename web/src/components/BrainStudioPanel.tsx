@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useI18n } from "../i18n";
 import {
   Brain,
   Calendar,
@@ -63,28 +64,25 @@ interface CompletedTurnRecord {
   memoryId?: number | null;
 }
 
-interface BrainStudioPanelProps {
-  isEn: boolean;
-}
-
-const HUMAN_TOOL_PRESETS = [
-  { id: "vision", label: "👁 视力" },
-  { id: "hearing", label: "👂 听力" },
-  { id: "touch", label: "✋ 触觉键鼠" },
-  { id: "thinking", label: "🧠 思考" },
-  { id: "knowledge_refs", label: "📚 百科/梗参考" },
+const HUMAN_TOOL_IDS = ["vision", "hearing", "touch", "thinking", "knowledge_refs"] as const;
+const HUMAN_TOOL_LABEL_KEYS: Record<(typeof HUMAN_TOOL_IDS)[number], string> = {
+  vision: "brain_tool_vision",
+  hearing: "brain_tool_hearing",
+  touch: "brain_tool_touch",
+  thinking: "brain_tool_thinking",
+  knowledge_refs: "brain_tool_refs",
+};
+const QUICK_PROMPT_KEYS = [
+  "brain_quick_1",
+  "brain_quick_2",
+  "brain_quick_3",
+  "brain_quick_4",
+  "brain_quick_5",
+  "brain_quick_6",
 ] as const;
 
-const QUICK_PROMPTS = [
-  "看看我 Moji 书架有哪些漫画",
-  "帮我用 OCR 一起看看孤独小姐第 2 页画了什么",
-  "帮我挑首周杰伦的歌",
-  "帮我查一下夜曲的歌词",
-  "现在几点了",
-  "帮我看看夸克网盘的内容，找一下我的营业执照",
-];
-
-export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
+export const BrainStudioPanel: React.FC = () => {
+  const { t } = useI18n();
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [secrets, setSecrets] = useState<SecretsStatus | null>(null);
   const [kuakeCookieInput, setKuakeCookieInput] = useState("");
@@ -102,13 +100,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
   const [voiceLearnedText, setVoiceLearnedText] = useState<string | null>(null);
   const [turnHistory, setTurnHistory] = useState<CompletedTurnRecord[]>([]);
   const [activePrompt, setActivePrompt] = useState("");
-  const [humanTools, setHumanTools] = useState<string[]>([
-    "vision",
-    "hearing",
-    "touch",
-    "thinking",
-    "knowledge_refs",
-  ]);
+  const [humanTools, setHumanTools] = useState<string[]>([...HUMAN_TOOL_IDS]);
   const [activeHumanUsage, setActiveHumanUsage] = useState<HarnessHumanUsage | undefined>(undefined);
   const firstKeyAtRef = useRef<number | null>(null);
   const lastAiDoneAtRef = useRef<number | null>(null);
@@ -198,7 +190,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
       setTurnHistory((prev) => [
         {
           id: `${Date.now()}`,
-          prompt: activePrompt || "上一轮对话",
+          prompt: activePrompt || t("brain_prev_turn"),
           content: sse.content,
           tools: sse.tools,
           usage: sse.usage ? { ...sse.usage, human: activeHumanUsage } : activeHumanUsage ? { human: activeHumanUsage } : undefined,
@@ -215,7 +207,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
       minicpm_endpoint: endpoint || undefined,
       minicpm_model: model || undefined,
       human_tools: humanTools.map(
-        (id) => HUMAN_TOOL_PRESETS.find((p) => p.id === id)?.label ?? id
+        (id) => t(HUMAN_TOOL_LABEL_KEYS[id as keyof typeof HUMAN_TOOL_LABEL_KEYS] ?? id)
       ),
     });
     lastAiDoneAtRef.current = performance.now();
@@ -227,10 +219,10 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium tracking-wider text-[var(--moji-muted)] uppercase">
-            MINICPM EDGE AGENT · KUAKE CLI · OCR · TURSODB / SQLITE FTS5 MEMORY
+            {t("brain_hero_kicker")}
           </p>
           <h1 className="mt-1 text-[28px] font-semibold tracking-[-0.03em]">
-            {isEn ? "MiniCPM Edge Brain & Memory" : "端侧小模型大脑与仿人脑记忆索引"}
+            {t("brain_title")}
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -241,8 +233,8 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               }`}
             />
             {status?.minicpm_online
-              ? `${status.active_engine || status.minicpm_model} 在线`
-              : "本地工具编排就绪（可一键启动 Colibri / MiniCPM）"}
+              ? t("brain_status_online", { engine: status.active_engine || status.minicpm_model })
+              : t("brain_status_idle")}
           </span>
           <a
             href="/api/ai/manifest"
@@ -250,17 +242,19 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             rel="noreferrer"
             className="moji-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 font-mono"
           >
-            AI Manifest ↗
+            {t("brain_ai_manifest")}
           </a>
           <span className="moji-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5">
             <Database className="h-3.5 w-3.5" />
-            {status?.turso_synced ? "TursoDB + FTS5 已同步" : `SQLite FTS5 (${status?.memory_count ?? 0} 记忆)`}
+            {status?.turso_synced
+              ? t("brain_turso_synced")
+              : t("brain_sqlite_count", { n: status?.memory_count ?? 0 })}
           </span>
         </div>
       </header>
 
       {/* Main Agent Command Bar (Moji Pill Style) */}
-      <div className="moji-card space-y-4 p-5">
+      <div className="moji-card min-w-0 space-y-4 p-5">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -280,77 +274,77 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               }
               setPrompt(v);
             }}
-            placeholder="例如：帮我看看夸克网盘的内容，找一下我的营业执照并 OCR 提取信息..."
-            className="min-h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--moji-text)] outline-none placeholder:text-[var(--moji-muted)]"
+            placeholder={t("brain_placeholder")}
+            className="min-h-11 min-w-0 flex-1 bg-transparent text-[var(--moji-text)] outline-none placeholder:text-[var(--moji-muted)] text-base sm:text-sm"
           />
           {busy ? (
             <button
               type="button"
               onClick={sse.abort}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white transition hover:opacity-90"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white transition hover:opacity-90"
             >
               <Square className="h-3 w-3" />
-              <span>停止</span>
+              <span>{t("brain_stop")}</span>
             </button>
           ) : (
             <button
               type="submit"
               disabled={!prompt.trim()}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-full bg-[var(--moji-text)] px-4 text-xs font-semibold text-[var(--moji-rail)] transition hover:opacity-90 disabled:opacity-40"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-full bg-[var(--moji-text)] px-4 text-xs font-semibold text-[var(--moji-rail)] transition hover:opacity-90 disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>流式执行</span>
+              <span>{t("brain_stream")}</span>
             </button>
           )}
         </form>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <span className="font-mono text-[var(--moji-muted)]">人类已启用工具：</span>
-          {HUMAN_TOOL_PRESETS.map((ht) => {
-            const active = humanTools.includes(ht.id);
+          <span className="font-mono text-[var(--moji-muted)]">{t("brain_human_tools")}</span>
+          {HUMAN_TOOL_IDS.map((id) => {
+            const active = humanTools.includes(id);
             return (
               <button
-                key={ht.id}
+                key={id}
                 type="button"
                 onClick={() =>
                   setHumanTools((prev) =>
-                    prev.includes(ht.id) ? prev.filter((x) => x !== ht.id) : [...prev, ht.id]
+                    prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
                   )
                 }
-                className={`rounded-full border px-2.5 py-0.5 font-mono transition ${
+                className={`min-h-11 rounded-full border px-2.5 py-0.5 font-mono transition ${
                   active
                     ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                     : "border-[var(--moji-line)] bg-[var(--moji-inset)] text-[var(--moji-muted)] line-through opacity-60"
                 }`}
               >
-                {ht.label}
+                {t(HUMAN_TOOL_LABEL_KEYS[id])}
               </button>
             );
           })}
         </div>
 
         <div className="flex flex-wrap gap-1.5">
-          {QUICK_PROMPTS.map((q) => (
+          {QUICK_PROMPT_KEYS.map((key) => (
             <button
-              key={q}
+              key={key}
               type="button"
               disabled={busy}
-              onClick={() => void handleAsk(q, true)}
-              className="moji-pill-btn px-3 py-1.5 text-xs"
+              onClick={() => void handleAsk(t(key), true)}
+              className="min-h-11 moji-pill-btn px-3 py-1.5 text-xs"
             >
-              {q}
+              {t(key)}
             </button>
           ))}
         </div>
 
-        {err && <Callout variant="danger" title="执行失败" description={err} />}
+        {err && <Callout variant="danger" title={t("brain_response_failed")} description={err} />}
 
         {(sse.streaming || sse.content || sse.tools.length > 0) && (
           <HarnessSseTurn
             title={
               activePrompt
                 ? `Lilyco Harness · ${activePrompt.slice(0, 36)}`
-                : "Lilyco Harness · 端侧流式推理"
+                : t("brain_stream_title")
             }
             statusText={sse.statusText}
             content={sse.content}
@@ -367,14 +361,14 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
 
         {/* Essential Live Telemetry & Semantic Profile + Hot-Loaded TOML Providers Strip */}
         {(profiles.length > 0 || providers.length > 0) && (
-          <div className="grid gap-3 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-3 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-2">
             <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs">
               <div className="mb-1.5 font-mono text-[11px] font-semibold text-[var(--moji-muted)]">
-                长期用户画像记忆 ({profiles.length})
+                {t("brain_profiles_title", { n: profiles.length })}
               </div>
               {profiles.length === 0 ? (
                 <p className="text-[11px] text-[var(--moji-muted)]">
-                  直接告诉阿米娅你的常住地或偏好（如「记住我在合肥」），将永久沉淀于此。
+                  {t("brain_profiles_empty")}
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-1.5">
@@ -391,7 +385,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             </div>
             <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs">
               <div className="mb-1.5 font-mono text-[11px] font-semibold text-[var(--moji-muted)]">
-                热加载 TOML Providers ({providers.length} · config/providers/)
+                {t("brain_providers_title", { n: providers.length })}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {providers.map((prov) => (
@@ -412,13 +406,13 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
         {turnHistory.length > 0 && (
           <details className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-inset)] p-3 text-xs">
             <summary className="cursor-pointer font-mono font-semibold text-[var(--moji-muted)]">
-              本次会话历史工具调用与 tok/s 回溯 ({turnHistory.length} 轮)
+              {t("brain_history_summary", { n: turnHistory.length })}
             </summary>
             <div className="mt-3 space-y-3">
               {turnHistory.map((turn) => (
                 <HarnessSseTurn
                   key={turn.id}
-                  title={`问：${turn.prompt}`}
+                  title={t("brain_ask_prefix", { q: turn.prompt })}
                   content={turn.content}
                   streaming={false}
                   tools={turn.tools}
@@ -433,31 +427,29 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
         {/* Dual Engine Switcher: Colibri bonsai-4b (1.4GB low-priority) vs Embedded llama.cpp MiniCPM (254MB) */}
         <div className="space-y-3 border-t border-[var(--moji-line)] pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-medium">
-              随身零干扰双引擎（Colibri `bonsai-4b` 1.4GB 高智商 · 内嵌 `MiniCPM4-0.5B` 254MB 极省电）
-            </span>
+            <span className="font-medium">{t("brain_engine_headline")}</span>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={llmBusy !== null}
                 onClick={async () => {
-                  setLlmBusy("正在以低优先级 (nice -n 19) 启动 Colibri bonsai-4b (:8000)...");
+                  setLlmBusy(t("brain_colibri_busy"));
                   setVaultToast(null);
                   try {
                     await launchColibriEngine();
                     setEndpoint("http://127.0.0.1:8000/v1/chat/completions");
                     setModel("bonsai-4b");
                     window.setTimeout(() => void reloadAll(memQuery), 1500);
-                    setVaultToast("已低优先级拉起 Colibri bonsai-4b (:8000)，仅占 ~1.4GB 内存！");
+                    setVaultToast(t("brain_colibri_toast"));
                   } catch (e) {
                     setVaultToast(String(e));
                   } finally {
                     setLlmBusy(null);
                   }
                 }}
-                className="rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
+                className="min-h-11 rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
               >
-                {status?.colibri_online ? "✓ Colibri bonsai-4b 在线" : "▶ 低优先级启动 Colibri (4B)"}
+                {status?.colibri_online ? t("brain_colibri_online") : t("brain_colibri_launch")}
               </button>
               {status?.colibri_online && (
                 <button
@@ -468,11 +460,11 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     setEndpoint("http://127.0.0.1:4897/v1/chat/completions");
                     setModel("MiniCPM4-0.5B-Q4_K_M");
                     window.setTimeout(() => void reloadAll(memQuery), 800);
-                    setVaultToast("Colibri 已休眠并释放 1.4GB 内存，已无缝切回极省电 MiniCPM！");
+                    setVaultToast(t("brain_colibri_sleep_toast"));
                   }}
-                  className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                  className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
                 >
-                  💤 休眠释放内存
+                  {t("brain_colibri_sleep")}
                 </button>
               )}
               <button
@@ -481,11 +473,11 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                 onClick={async () => {
                   setEndpoint("http://127.0.0.1:4897/v1/chat/completions");
                   setModel("MiniCPM4-0.5B-Q4_K_M");
-                  setVaultToast("已切换至内嵌 llama.cpp MiniCPM4-0.5B (:4897, 254MB)");
+                  setVaultToast(t("brain_minicpm_toast"));
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
-                切回 MiniCPM (254MB)
+                {t("brain_switch_minicpm")}
               </button>
               <button
                 type="button"
@@ -496,30 +488,30 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     if (ttsStatus?.zonos_online) {
                       await stopZonosTts();
                       await reloadAll(memQuery);
-                      setVaultToast("ZONOS3-Mini TTS 已休眠释放内存，已切回进程内 Kokoro-82M 中文语音");
+                      setVaultToast(t("voice_zonos_stop_toast"));
                     } else {
                       await launchZonosTts();
                       window.setTimeout(() => void reloadAll(memQuery), 1500);
-                      setVaultToast("已低优先级启动 ZONOS3-Mini (0.1B MoE GGML :8001)！");
+                      setVaultToast(t("voice_zonos_start_toast"));
                     }
                   } catch (e) {
-                    const mode = await speakWithTtsFallback("博士，阿米娅语音通道已就绪，随时为您朗读！");
-                    setVaultToast(`${String(e)}（已用 ${mode} 完成语音试听）`);
+                    const mode = await speakWithTtsFallback(t("voice_ready_line"));
+                    setVaultToast(`${String(e)}${t("brain_tts_fallback_suffix", { mode })}`);
                   }
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
                 {ttsStatus?.zonos_online
-                  ? "🔊 ZONOS3 0.1B TTS 在线 (点击休眠)"
+                  ? t("voice_zonos_online")
                   : ttsStatus?.local_tts_installed
-                    ? "🔊 试听 Kokoro 82M 中文 TTS (进程内)"
-                    : "🔊 试听 / 启动 ZONOS3 TTS"}
+                    ? t("voice_kokoro_btn")
+                    : t("voice_zonos_try")}
               </button>
               <button
                 type="button"
                 disabled={llmBusy !== null || voiceLearnBusy !== null}
                 onClick={async () => {
-                  setVoiceLearnBusy("正在从 PRTS 下载阿米娅中文语音 + SenseVoice 自动转写...");
+                  setVoiceLearnBusy(t("voice_learn_busy"));
                   setVaultToast(null);
                   try {
                     const resp = await learnVoiceReference({
@@ -529,43 +521,49 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                       limit: 3,
                     });
                     setVoiceLearnedText(
-                      `${resp.char_id} · 参考「${resp.reference_text}」 (${resp.clips.length} 段，自动转写 ${resp.transcribed}/${resp.downloaded})`
+                      t("voice_learn_done", {
+                        char: resp.char_id,
+                        text: resp.reference_text,
+                        clips: resp.clips.length,
+                        transcribed: resp.transcribed,
+                        downloaded: resp.downloaded,
+                      })
                     );
                     await reloadAll(memQuery);
-                    const mode = await speakWithTtsFallback("博士，晚上好。今天的任务已经全部完成了，一起去休息吧。", {
+                    const mode = await speakWithTtsFallback(t("voice_learn_demo_line"), {
                       backend: "zipvoice",
                       charId: resp.char_id,
                     });
-                    setVaultToast(`音色参考学习完成，已用 ${mode} 试听零样本克隆！`);
+                    setVaultToast(t("voice_learn_toast", { mode }));
                   } catch (e) {
                     setVaultToast(String(e));
                   } finally {
                     setVoiceLearnBusy(null);
                   }
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
-                🎙 学习方舟中文音色 (自动转写)
+                {t("voice_learn_btn")}
               </button>
               <button
                 type="button"
                 disabled={llmBusy !== null}
                 onClick={async () => {
-                  setLlmBusy("正在从 HF-Mirror 下载 MiniCPM4-0.5B GGUF...");
+                  setLlmBusy(t("brain_gguf_busy"));
                   setVaultToast(null);
                   try {
                     await downloadMiniCpmGguf();
                     await reloadAll(memQuery);
-                    setVaultToast("MiniCPM4-0.5B-Q4_K_M.gguf 下载完成！");
+                    setVaultToast(t("brain_gguf_toast"));
                   } catch (e) {
                     setVaultToast(String(e));
                   } finally {
                     setLlmBusy(null);
                   }
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
-                {secrets?.gguf_downloaded ? "✓ GGUF 模型已就绪" : "↓ 一键下载 MiniCPM4-0.5B"}
+                {secrets?.gguf_downloaded ? t("brain_gguf_ready") : t("brain_gguf_download")}
               </button>
               <button
                 type="button"
@@ -574,25 +572,25 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                   setVaultToast(null);
                   try {
                     await openKuakeLogin();
-                    setVaultToast("已调用浏览器打开夸克网盘登录页，登录后粘贴 Cookie 即可！");
+                    setVaultToast(t("brain_kuake_toast"));
                   } catch (e) {
                     setVaultToast(String(e));
                   }
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
-                🌐 打开夸克登录页
+                {t("brain_kuake_open")}
               </button>
               <button
                 type="button"
                 disabled={llmBusy !== null}
                 onClick={async () => {
-                  setLlmBusy("MiniCPM 正在感知当前时间与活跃应用...");
+                  setLlmBusy(t("brain_ambient_busy"));
                   setVaultToast(null);
                   try {
                     const res = await triggerAmbientCompanion({
                       operator_id: "char_002_amiya",
-                      operator_name: "阿米娅",
+                      operator_name: t("brain_ambient_name"),
                       trigger: "manual",
                     });
                     setVaultToast(
@@ -608,29 +606,29 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     setLlmBusy(null);
                   }
                 }}
-                className="moji-pill-btn px-3 py-1 text-xs font-medium"
+                className="min-h-11 moji-pill-btn px-3 py-1 text-xs font-medium"
               >
-                ✨ 事件感知 + 语音播报
+                {t("brain_ambient_btn")}
               </button>
               <button
                 type="button"
                 disabled={llmBusy !== null}
                 onClick={async () => {
-                  setLlmBusy("正在启动内嵌 llama.cpp 推理服务 (127.0.0.1:4897)...");
+                  setLlmBusy(t("brain_llama_busy"));
                   setVaultToast(null);
                   try {
                     await launchEmbeddedLlama();
                     window.setTimeout(() => void reloadAll(memQuery), 1500);
-                    setVaultToast("已拉起内嵌 llama.cpp 服务 (http://127.0.0.1:4897)！");
+                    setVaultToast(t("brain_llama_toast"));
                   } catch (e) {
                     setVaultToast(String(e));
                   } finally {
                     setLlmBusy(null);
                   }
                 }}
-                className="rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
+                className="min-h-11 rounded-full bg-[var(--moji-text)] px-3.5 py-1 text-xs font-semibold text-[var(--moji-rail)] disabled:opacity-40"
               >
-                ▶ 启动内嵌 llama.cpp
+                {t("brain_llama_launch")}
               </button>
             </div>
           </div>
@@ -642,46 +640,50 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
             </div>
           )}
 
-          {vaultToast && <Callout variant="info" title="推理与凭证状态" description={vaultToast} />}
+          {vaultToast && <Callout variant="info" title={t("voice_toast_title")} description={vaultToast} />}
 
           {(voiceLearnBusy || voiceLearnedText || ttsStatus?.reference_source) && (
             <div className="rounded-xl border border-[var(--moji-line)] bg-[var(--moji-inset)] p-3 text-[11px]">
               <div className="mb-1 flex flex-wrap items-center gap-2 font-mono text-[var(--moji-muted)]">
-                <span>🎙 端侧语音栈</span>
+                <span>{t("voice_stack_title")}</span>
                 <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-600 dark:text-emerald-400">
-                  {ttsStatus?.active_backend ?? "探测中"}
+                  {ttsStatus?.active_backend ?? t("voice_probe")}
                 </span>
                 {ttsStatus?.local_tts_voices ? (
-                  <span>Kokoro {ttsStatus.local_tts_voices} 音色</span>
+                  <span>{t("voice_kokoro_voices", { n: ttsStatus.local_tts_voices })}</span>
                 ) : null}
-                {ttsStatus?.asr_installed ? <span>SenseVoice ASR 就绪</span> : null}
-                {ttsStatus?.zipvoice_installed ? <span>ZipVoice 零样本克隆就绪</span> : null}
+                {ttsStatus?.asr_installed ? <span>{t("voice_asr_ready")}</span> : null}
+                {ttsStatus?.zipvoice_installed ? <span>{t("voice_clone_ready")}</span> : null}
               </div>
               {voiceLearnBusy && <div className="text-[var(--moji-muted)]">{voiceLearnBusy}</div>}
               {voiceLearnedText && <div className="text-emerald-600 dark:text-emerald-400">{voiceLearnedText}</div>}
               {ttsStatus?.reference_source && (
-                <div className="text-[var(--moji-muted)]">
-                  当前方舟音色参考：{ttsStatus.reference_char_id} · {ttsStatus.reference_clips} 段 · {ttsStatus.reference_source}
+                <div className="break-all text-[var(--moji-muted)]">
+                  {t("voice_ref_current", {
+                    char: ttsStatus.reference_char_id ?? "",
+                    clips: ttsStatus.reference_clips,
+                    source: ttsStatus.reference_source ?? "",
+                  })}
                 </div>
               )}
             </div>
           )}
 
-          <div className="grid gap-2 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
             <label className="space-y-1 text-xs">
-              <span className="text-[var(--moji-muted)]">推理地址 (默认内嵌 llama.cpp :4897)</span>
+              <span className="text-[var(--moji-muted)]">{t("brain_endpoint_label")}</span>
               <input
                 value={endpoint}
                 onChange={(e) => setEndpoint(e.target.value)}
-                className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+                className="moji-control min-h-11 w-full min-w-0 rounded-xl px-3 font-mono text-base sm:text-sm"
               />
             </label>
             <label className="space-y-1 text-xs">
-              <span className="text-[var(--moji-muted)]">模型名称</span>
+              <span className="text-[var(--moji-muted)]">{t("brain_model_label")}</span>
               <input
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                className="moji-control min-h-9 w-full rounded-xl px-3 font-mono text-xs"
+                className="moji-control min-h-11 w-full min-w-0 rounded-xl px-3 font-mono text-base sm:text-sm"
               />
             </label>
           </div>
@@ -698,81 +700,79 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               setKuakeCookieInput("");
               setTursoTokenInput("");
               await reloadAll(memQuery);
-              setVaultToast("本地凭证已加密存入 SQLite，现在可直接调用 kuake 网盘与 TursoDB 同步！");
+              setVaultToast(t("brain_secrets_toast"));
             }}
-            className="grid gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-4"
+            className="grid min-w-0 gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-4"
           >
             <input
               type="password"
               value={kuakeCookieInput}
               onChange={(e) => setKuakeCookieInput(e.target.value)}
-              placeholder={secrets?.kuake_cookie_set ? "KUAKE_COOKIE (已配置)" : "粘贴 KUAKE_COOKIE"}
-              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
+              placeholder={secrets?.kuake_cookie_set ? t("brain_kuake_ph_set") : t("brain_kuake_ph")}
+              className="moji-control min-h-11 min-w-0 rounded-xl px-3 font-mono text-base sm:text-sm"
             />
             <input
               value={tursoUrlInput}
               onChange={(e) => setTursoUrlInput(e.target.value)}
-              placeholder={secrets?.turso_configured ? "Turso URL (已配置)" : "libsql://... (可选)"}
-              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
+              placeholder={secrets?.turso_configured ? t("brain_turso_ph_set") : t("brain_turso_ph")}
+              className="moji-control min-h-11 min-w-0 rounded-xl px-3 font-mono text-base sm:text-sm"
             />
             <input
               type="password"
               value={tursoTokenInput}
               onChange={(e) => setTursoTokenInput(e.target.value)}
-              placeholder="Turso Auth Token (可选)"
-              className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs"
+              placeholder={t("brain_turso_token_ph")}
+              className="moji-control min-h-11 min-w-0 rounded-xl px-3 font-mono text-base sm:text-sm"
             />
             <button
               type="submit"
-              className="moji-pill-btn min-h-9 px-3 text-xs font-semibold"
+              className="moji-pill-btn min-h-11 px-3 text-xs font-semibold"
             >
-              保存本地凭证
+              {t("brain_save_secrets")}
             </button>
           </form>
         </div>
       </div>
 
       {/* Lilyco Agent Tool Market & Custom Tool Registration */}
-      <div className="moji-card space-y-4 p-5">
+      <div className="moji-card min-w-0 space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold">
+          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
             <Package className="h-4 w-4 text-[var(--moji-muted)]" />
-            <span>
-              {isEn
-                ? "Lilyco Agent Tool Market & Self-Discovery"
-                : "Lilyco Agent 工具市场 & 自定义工具注册"}
-            </span>
+            <span>{t("brain_market_title")}</span>
           </div>
           <span className="font-mono text-[11px] text-[var(--moji-muted)]">
-            {marketTools.filter((t) => t.installed).length} / {marketTools.length} 已装配 · Agent
-            自主阅读并调用
+            {t("brain_market_summary", {
+              installed: marketTools.filter((tool) => tool.installed).length,
+              total: marketTools.length,
+            })}
           </span>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {marketTools.map((tool) => (
+        <div className="grid min-w-0 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {marketTools.map((marketTool) => (
             <div
-              key={tool.name}
-              className="flex flex-col justify-between gap-2 rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs"
+              key={marketTool.name}
+              className="flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-[var(--moji-line)] bg-[var(--moji-canvas)] p-3 text-xs"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-semibold">{tool.name}</span>
+                  <span className="font-mono font-semibold">{marketTool.name}</span>
                   <span className="rounded-full bg-[var(--moji-control)] px-2 py-0.5 font-mono text-[10px] text-[var(--moji-muted)]">
-                    {tool.kind} · {tool.provider}
+                    {marketTool.kind} · {marketTool.provider}
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--moji-muted)]">
-                  {tool.description}
+                  {marketTool.description}
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
-                <span className="truncate font-mono text-[10px] text-[var(--moji-muted)]">
-                  {tool.endpoint_or_cmd}
+                <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--moji-muted)]">
+                  {marketTool.endpoint_or_cmd}
                 </span>
-                {tool.installed ? (
+                {marketTool.installed ? (
                   <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] text-emerald-400">
-                    ✓ 已安装
+                    {t("brain_market_installed_badge")}
                   </span>
                 ) : (
                   <button
@@ -780,18 +780,16 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                     onClick={async () => {
                       setVaultToast(null);
                       try {
-                        await installMarketTool(tool.name);
+                        await installMarketTool(marketTool.name);
                         await reloadAll(memQuery);
-                        setVaultToast(
-                          `已从市场安装工具 \`${tool.name}\`，MiniCPM 现在可以直接自主调用它！`
-                        );
+                        setVaultToast(t("brain_market_install_toast", { name: marketTool.name }));
                       } catch (e) {
                         setVaultToast(String(e));
                       }
                     }}
-                    className="moji-pill-btn shrink-0 px-2.5 py-0.5 text-[11px] font-medium"
+                    className="min-h-11 moji-pill-btn shrink-0 px-2.5 py-0.5 text-[11px] font-medium"
                   >
-                    + 安装
+                    {t("brain_market_install")}
                   </button>
                 )}
               </div>
@@ -809,94 +807,94 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               await registerCustomTool({
                 name: newToolName.trim(),
                 kind: newToolKind,
-                description: newToolDesc.trim() || "自定义 Lilyco Agent 工具",
+                description: newToolDesc.trim() || t("brain_custom_tool_default"),
                 endpoint_or_cmd: newToolEndpoint.trim(),
               });
               setNewToolName("");
               setNewToolDesc("");
               setNewToolEndpoint("");
               await reloadAll(memQuery);
-              setVaultToast("自定义工具已注册到本地 SQLite，Agent 将立即发现并自主调用！");
+              setVaultToast(t("brain_tool_register_toast"));
             } catch (errReg) {
               setVaultToast(String(errReg));
             }
           }}
-          className="grid gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-12"
+          className="grid min-w-0 gap-2 border-t border-[var(--moji-line)] pt-3 sm:grid-cols-12"
         >
           <input
             value={newToolName}
             onChange={(e) => setNewToolName(e.target.value)}
-            placeholder="工具名 (如 exchange_rate)"
-            className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs sm:col-span-2"
+            placeholder={t("brain_market_name_ph")}
+            className="moji-control min-h-11 min-w-0 rounded-xl px-3 font-mono text-base sm:col-span-2 sm:text-sm"
           />
           <select
             value={newToolKind}
             onChange={(e) => setNewToolKind(e.target.value as "http" | "cli")}
-            className="moji-control min-h-9 rounded-xl px-2.5 font-mono text-xs sm:col-span-2"
+            className="moji-control min-h-11 min-w-0 rounded-xl px-2.5 font-mono text-base sm:col-span-2 sm:text-sm"
           >
-            <option value="http">云端 HTTP API</option>
-            <option value="cli">本地 CLI 命令</option>
+            <option value="http">{t("brain_market_kind_http")}</option>
+            <option value="cli">{t("brain_market_kind_cli")}</option>
           </select>
           <input
             value={newToolDesc}
             onChange={(e) => setNewToolDesc(e.target.value)}
-            placeholder="给 Agent 阅读的用途说明"
-            className="moji-control min-h-9 rounded-xl px-3 text-xs sm:col-span-3"
+            placeholder={t("brain_market_desc_ph")}
+            className="moji-control min-h-11 min-w-0 rounded-xl px-3 text-base sm:col-span-3 sm:text-sm"
           />
           <input
             value={newToolEndpoint}
             onChange={(e) => setNewToolEndpoint(e.target.value)}
-            placeholder="URL (支持 {arg}) 或 CLI 命令"
-            className="moji-control min-h-9 rounded-xl px-3 font-mono text-xs sm:col-span-3"
+            placeholder={t("brain_market_endpoint_ph")}
+            className="moji-control min-h-11 min-w-0 rounded-xl px-3 font-mono text-base sm:col-span-3 sm:text-sm"
           />
           <button
             type="submit"
             disabled={!newToolName.trim() || !newToolEndpoint.trim()}
-            className="moji-pill-btn inline-flex min-h-9 items-center justify-center gap-1 px-3 text-xs font-semibold disabled:opacity-40 sm:col-span-2"
+            className="moji-pill-btn inline-flex min-h-11 items-center justify-center gap-1 px-3 text-xs font-semibold disabled:opacity-40 sm:col-span-2"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>注册工具</span>
+            <span>{t("brain_market_register")}</span>
           </button>
         </form>
       </div>
 
       {/* Two-Column Grid: Left Ecosystem Tools + Daily Schedule, Right Human-Brain Memory Index */}
-      <div className="grid gap-6 md:grid-cols-2">
+      <div className="grid min-w-0 gap-6 md:grid-cols-2">
         <div className="space-y-6">
-          <div className="moji-card space-y-3 p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold">
+          <div className="moji-card min-w-0 space-y-3 p-5">
+            <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
               <Wrench className="h-4 w-4 text-[var(--moji-muted)]" />
-              <span>已发现的 Lilyco 生态工具</span>
+              <span>{t("brain_tools_title")}</span>
             </div>
             <div className="divide-y divide-[var(--moji-line)]">
-              {(status?.tools ?? []).map((t) => (
-                <div key={t.id} className="flex items-center justify-between py-2.5 text-xs">
+              {(status?.tools ?? []).map((toolItem) => (
+                <div key={toolItem.id} className="flex items-center justify-between py-2.5 text-xs">
                   <div>
-                    <div className="font-medium">{t.name}</div>
-                    <div className="text-[11px] text-[var(--moji-muted)]">{t.description}</div>
+                    <div className="font-medium">{toolItem.name}</div>
+                    <div className="text-[11px] text-[var(--moji-muted)]">{toolItem.description}</div>
                   </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] ${
-                      t.available
+                      toolItem.available
                         ? "bg-emerald-500/15 text-emerald-400"
                         : "bg-[var(--moji-control)] text-[var(--moji-muted)]"
                     }`}
                   >
-                    {t.available ? "已就绪" : "未安装"}
+                    {toolItem.available ? t("brain_tool_ready") : t("brain_tool_missing")}
                   </span>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="moji-card space-y-3 p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold">
+          <div className="moji-card min-w-0 space-y-3 p-5">
+            <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
               <Calendar className="h-4 w-4 text-[var(--moji-muted)]" />
-              <span>日常安排与提醒</span>
+              <span>{t("brain_schedules_title")}</span>
             </div>
             {schedules.length === 0 ? (
               <p className="text-xs text-[var(--moji-muted)]">
-                暂无日程，直接对阿米娅说「帮我安排明天上午 10 点开会」即可自动录入。
+                {t("brain_schedules_empty")}
               </p>
             ) : (
               <div className="divide-y divide-[var(--moji-line)]">
@@ -908,7 +906,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                       await toggleBrainSchedule(sc.id);
                       await reloadAll(memQuery);
                     }}
-                    className="flex w-full items-center gap-2.5 py-2.5 text-left text-xs hover:opacity-80"
+                    className="min-h-11 flex w-full items-center gap-2.5 py-2.5 text-left text-xs hover:opacity-80"
                   >
                     {sc.done ? (
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
@@ -927,14 +925,14 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
         </div>
 
         {/* Right: Human-Brain Memory Index */}
-        <div className="moji-card space-y-3 p-5">
+        <div className="moji-card min-w-0 space-y-3 p-5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-sm font-semibold">
+            <div className="flex min-w-0 items-center gap-2 text-sm font-semibold">
               <Database className="h-4 w-4 text-[var(--moji-muted)]" />
-              <span>仿人脑情景与知识索引</span>
+              <span>{t("brain_memory_title")}</span>
             </div>
             <span className="font-mono text-[11px] text-[var(--moji-muted)]">
-              {memories.length} 条
+              {t("brain_memory_count", { n: memories.length })}
             </span>
           </div>
           <input
@@ -943,13 +941,13 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
               setMemQuery(e.target.value);
               void reloadAll(e.target.value);
             }}
-            placeholder="检索记忆（如：营业执照 / 夸克 / 日程）..."
-            className="moji-control min-h-9 w-full rounded-full px-4 text-xs"
+            placeholder={t("brain_memory_search_ph")}
+            className="moji-control min-h-11 w-full rounded-full px-4 text-base sm:text-sm"
           />
           <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
             {memories.length === 0 ? (
               <p className="py-6 text-center text-xs text-[var(--moji-muted)]">
-                暂无记忆条目，每次调用 kuake / OCR / 日程都会自动沉淀于此（支持 TursoDB 同步）。
+                {t("brain_memory_empty")}
               </p>
             ) : (
               memories.map((m) => (
@@ -960,7 +958,7 @@ export const BrainStudioPanel: React.FC<BrainStudioPanelProps> = ({ isEn }) => {
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold">{m.title}</span>
                     <span className="font-mono text-[10px] text-[var(--moji-muted)]">
-                      {m.source_tool} · 召回 {m.recall_count}×
+                      {t("brain_memory_recall", { tool: m.source_tool, n: m.recall_count })}
                     </span>
                   </div>
                   <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-[11px] text-[var(--moji-muted)]">

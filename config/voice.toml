@@ -1,0 +1,260 @@
+# Lilyco Desk voice stack configuration (TOML-first, externalized per lyco_dev).
+# Business thresholds, model filenames, language rules and copy live here so
+# operators can tune them without recompiling Rust.
+
+[paths]
+# Environment variable names (override points for deployments).
+model_env = "LYLI_TTS_MODEL_DIR"
+sensevoice_env = "SENSEVOICE_MODEL_DIR"
+zonos3_env = "ZONOS3_GGML_DIR"
+tts_url_env = "TTS_API_URL"
+sherpa_lib_env = "SHERPA_ONNX_LIB"
+sherpa_lib_dir_env = "SHERPA_ONNX_LIB_DIR"
+threads_env = "SHERPA_NUM_THREADS"
+default_char_env = "LYLI_TTS_CHAR_ID"
+# Candidate model roots; `~` expands to $HOME, relative paths are repo-relative.
+model_roots = [
+  "~/work/lilyco-tts/models",
+  "~/tts-lab/models",
+  "local_models/tts",
+]
+kokoro_subdir = "kokoro-multi-lang-v1_1"
+zipvoice_subdirs = [
+  "sherpa-onnx-zipvoice-distill-int8-zh-en-emilia",
+  "sherpa-onnx-zipvoice-zh-en-emilia",
+]
+sensevoice_roots = [
+  "~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx",
+  "~/work/lilyco-tts/models/sensevoice-onnx",
+  "local_models/sensevoice-onnx",
+]
+zonos3_rel = "~/work/ZONOS3-Mini/servers/ggml"
+zonos3_fallback_rel = "../ZONOS3-Mini/servers/ggml"
+default_tts_endpoint = "http://127.0.0.1:8001/v1/audio/speech"
+# Glob patterns for locating libsherpa-onnx-c-api.so (supports `*` path segments).
+lib_candidates = [
+  "~/tts-lab/.venv/lib/*/site-packages/sherpa_onnx/lib/libsherpa-onnx-c-api.so",
+  "~/.local/share/pnpm/global/*/node_modules/.pnpm/sherpa-onnx-linux-x64*/node_modules/sherpa-onnx-linux-x64/libsherpa-onnx-c-api.so",
+  "~/local_models/sherpa-onnx/lib/libsherpa-onnx-c-api.so",
+  "local_models/sherpa-onnx/lib/libsherpa-onnx-c-api.so",
+]
+
+[ffi]
+lib_filename = "libsherpa-onnx-c-api.so"
+default_threads = 4
+max_threads = 16
+nice_level = 19
+max_num_sentences = 1
+silence_scale = 0.2
+
+[tts]
+default_backend = "auto"
+default_voice = "zf_002"
+default_language = "zh"
+default_speed = 1.0
+min_speed = 0.5
+max_speed = 2.0
+max_input_chars = 400
+kokoro_chunk_chars = 80
+kokoro_max_chars = 320
+zipvoice_chunk_chars = 48
+zipvoice_steps = 4
+zipvoice_gap_ms = 180
+# Display copy for /api/tts/status (externalized i18n/ops copy).
+architecture_note = "Colibri 端侧语音栈：纯 Rust 经 dlopen 进程内直调 sherpa-onnx C API（零 Python 运行时）；Kokoro-82M 中文 {voices} 音色 + number-zh FST 数字规范化 + nice 19 低优先级；ZipVoice 零样本克隆；SenseVoice int8 ASR 自动转写方舟语音参考"
+norm_rules = [
+  "年份逐位读 (2026年 → 二零二六年)",
+  "ISO 日期 (2025-06-18 → 二零二五年六月十八日)",
+  "时间 (2点30分 → 二点三十分)",
+  "小数 (3.5 → 三点五) / 百分数 / 长号码逐位读",
+  "符号 (℃ → 摄氏度, *`#>~ 过滤)",
+]
+
+[normalize]
+# Characters stripped from TTS input and symbols replaced before synthesis.
+filter_chars = "*`#>~"
+symbol_replacements = { "℃" = "摄氏度" }
+long_number_digits = 8
+sentence_endings = "。！？!?；;\n"
+iso_date_len = 4
+iso_date_tail_len = 5
+iso_date_part_len = 2
+short_time_max_len = 2
+min_clip_seconds = 0.4
+
+[kokoro]
+model_file = "model.onnx"
+voices_file = "voices.bin"
+tokens_file = "tokens.txt"
+data_dir = "espeak-ng-data"
+dict_dir = "dict"
+lexicons = ["lexicon-us-en.txt", "lexicon-zh.txt"]
+lang = "zh"
+length_scale = 1.0
+rule_fst = "number-zh.fst"
+
+[zipvoice]
+tokens_file = "tokens.txt"
+encoder_file = "encoder.int8.onnx"
+decoder_file = "decoder.int8.onnx"
+vocoder_file = "vocos_24khz.onnx"
+data_dir = "espeak-ng-data"
+lexicon_file = "lexicon.txt"
+feat_scale = 0.1
+t_shift = 0.5
+target_rms = 0.1
+guidance_scale = 1.0
+
+[sensevoice]
+model_file = "model.int8.onnx"
+tokens_file = "tokens.txt"
+decoding_method = "greedy_search"
+default_language = "zh"
+supported_languages = ["zh", "auto", "yue", "en", "ja", "ko"]
+sample_rate = 16000
+feature_dim = 80
+use_itn = 1
+model_label = "SenseVoiceSmall-int8 (sherpa-onnx)"
+engine_label = "SenseVoiceSmall-int8 (sherpa-onnx in-process, zh/yue/en/ja/ko + ITN + emotion)"
+temp_dir = "lilyco-desk-asr"
+
+[kokoro_sid]
+default_voice = "zf_002"
+default_sid = 50
+max_sid = 102
+
+[kokoro_sid.map]
+amiya = 50
+"default" = 50
+"阿米娅" = 50
+"zf_001" = 3
+"zf_003" = 4
+"zf_004" = 5
+"zf_005" = 6
+"zf_006" = 7
+"zf_007" = 8
+"zf_008" = 9
+"zf_017" = 10
+"zf_018" = 11
+"zf_019" = 12
+"zf_021" = 13
+"zf_022" = 14
+"zf_023" = 15
+"zf_024" = 16
+"zf_026" = 17
+"zf_027" = 18
+"zf_028" = 19
+"zf_032" = 20
+"zf_036" = 21
+"zf_038" = 22
+"zf_039" = 23
+"zf_040" = 24
+"zf_042" = 25
+"zf_043" = 26
+"zf_044" = 27
+"zf_046" = 28
+"zf_047" = 29
+"zf_048" = 30
+"zf_049" = 31
+"zf_051" = 32
+"zf_059" = 33
+"zf_060" = 34
+"zf_067" = 35
+"zf_070" = 36
+"zf_071" = 37
+"zf_072" = 38
+"zf_073" = 39
+"zf_074" = 40
+"zf_075" = 41
+"zf_076" = 42
+"zf_077" = 43
+"zf_078" = 44
+"zf_079" = 45
+"zf_083" = 46
+"zf_084" = 47
+"zf_085" = 48
+"zf_086" = 49
+"zf_087" = 51
+"zf_088" = 52
+"zf_090" = 53
+"zf_092" = 54
+"zf_093" = 55
+"zf_094" = 56
+"zf_099" = 57
+"zm_009" = 58
+"zm_010" = 59
+"zm_011" = 60
+"zm_012" = 61
+"zm_013" = 62
+"zm_014" = 63
+"zm_015" = 64
+"zm_016" = 65
+"zm_020" = 66
+"zm_025" = 67
+"zm_029" = 68
+"zm_030" = 69
+"zm_031" = 70
+"zm_033" = 71
+"zm_034" = 72
+"zm_035" = 73
+"zm_037" = 74
+"zm_041" = 75
+"zm_045" = 76
+"zm_050" = 77
+"zm_052" = 78
+"zm_053" = 79
+"zm_054" = 80
+"zm_055" = 81
+"zm_056" = 82
+"zm_057" = 83
+"zm_058" = 84
+"zm_061" = 85
+"zm_062" = 86
+"zm_063" = 87
+"zm_064" = 88
+"zm_065" = 89
+"zm_066" = 90
+"zm_068" = 91
+"zm_069" = 92
+"zm_080" = 93
+"zm_081" = 94
+"zm_082" = 95
+"zm_089" = 96
+"zm_091" = 97
+"zm_095" = 98
+"zm_096" = 99
+"zm_097" = 100
+"zm_098" = 101
+"zm_100" = 102
+
+[arknights_voice]
+url_template = "https://torappu.prts.wiki/assets/audio/voice_{lang}/{char_id}/{lang}_{num:03}.mp3"
+langs = ["cn", "jp", "en", "kr"]
+default_lang = "cn"
+default_char_id = "char_002_amiya"
+max_char_id_len = 64
+discover_count = 30
+limit_default = 8
+limit_max = 24
+min_clip_secs = 0.4
+preferred_min_secs = 2.0
+preferred_max_secs = 10.0
+http_timeout_secs = 20
+user_agent = "LilycoDesk-VoiceLearn/1.0"
+source_note = "PRTS Wiki (torappu.prts.wiki) 官方语音资源 · 仅本地学习不随发行包分发"
+
+[arknights_voice.lang_aliases]
+cn = ["cn", "zh", "chinese"]
+jp = ["jp", "ja", "japanese"]
+en = ["en", "english"]
+kr = ["kr", "ko", "korean"]
+
+[zonos3]
+host = "127.0.0.1"
+port = 8001
+server_bin_rel = "build/zonos3-server"
+model_rel = "gguf/backbone-ptq.gguf"
+model_name = "zonos3-mini"
+probe_timeout_ms = 600
+http_timeout_secs = 25
+probe_paths = ["/health", "/v1/models", "/"]

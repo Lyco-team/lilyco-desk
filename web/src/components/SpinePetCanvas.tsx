@@ -150,7 +150,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
       currentAnim = initAnim;
       runtime = "3.8";
       scale = transparent ? 0.62 : 0.56;
-      updateStatus(`Arknights Spine 3.8 · ${charId} (${availableAnims.length} 动作)`);
+      updateStatus(`Arknights Spine 3.8 · ${charId} (${availableAnims.length} animations)`);
     };
 
     const loadCustom = async (files: FileList) => {
@@ -368,7 +368,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         ref={canvasRef}
         width={340}
         height={250}
-        className="h-[230px] w-full max-w-[340px] rounded-xl bg-gradient-to-b from-slate-900/70 to-slate-950/90"
+        className="h-[230px] w-full max-w-full rounded-xl bg-gradient-to-b from-slate-900/70 to-slate-950/90 sm:max-w-[340px]"
       />
       <span className="mt-1.5 font-mono text-[11px] text-sky-300">{status}</span>
     </div>

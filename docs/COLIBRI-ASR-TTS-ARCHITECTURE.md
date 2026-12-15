@@ -65,7 +65,7 @@
   2. `ffmpeg` 转 16kHz 单声道 WAV（读缓存跳过重复下载）；
   3. SenseVoice int8 自动转写每段台词（含标点/ITN）；
   4. 选 2.0–10.0s 且转写非空的最优片段作为 ZipVoice 参考；
-  5. 写入 `reference.json`，`/api/tts/speak` 指定 `backend=zipvoice` + `char_id` 即可零样本克隆。
+  5. 写入 `reference_<lang>.json`，`/api/tts/speak` 指定 `backend=zipvoice` + `char_id` 即可零样本克隆。
 - **合规红线**：明日方舟音频属第三方 IP，`local_ark_cache/` 已在 `.gitignore` 中，仅用户本机学习使用，不随 Steam 发行包分发（见 `docs/REFERENCES_AND_LICENSES.md`）。
 
 ## 5. 实测数据（CPU 4 线程，Rust 进程内调用）
@@ -91,10 +91,17 @@
 | POST | `/api/asr/transcribe` | base64 WAV/MP3 → 文本、语言、情感、事件、RTF |
 | POST | `/api/asr/transcribe-url` | 音频 URL → 转写文本 |
 
-## 7. 环境变量
+## 7. 外置配置（`config/voice.toml`）与环境变量
 
-- `LYLI_TTS_MODEL_DIR`：TTS 模型根目录（默认 `~/work/lilyco-tts/models`，其次 `~/tts-lab/models`）
-- `SENSEVOICE_MODEL_DIR`：SenseVoice ONNX 目录（默认 `~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx`）
-- `SHERPA_ONNX_LIB` / `SHERPA_ONNX_LIB_DIR`：`libsherpa-onnx-c-api.so` 路径（默认自动探测 `~/tts-lab/.venv`、pnpm 全局包、`local_models/`）
-- `SHERPA_NUM_THREADS`：推理线程数（默认 4，最大 16）
-- `ZONOS3_GGML_DIR` / `TTS_API_URL`：ZONOS3-Mini 兜底 sidecar 配置
+所有模型文件名、候选路径、PRTS URL 模板、门限（字数/分句/时长/limit/speed clamp/线程数/nice 级别）、
+数字规范化参数与展示文案均外置在 `config/voice.toml`，由 `desk-core::config::VoiceConfig` 强类型反序列化
+（`#[serde(deny_unknown_fields)]`，嵌入兜底 + 进程级 `OnceLock` 缓存），运维调参无需重新编译 Rust。
+
+- `voice.toml [paths].*_env` 指定的环境变量名可覆盖对应路径：
+  - `LYLI_TTS_MODEL_DIR`：TTS 模型根目录（默认 `~/work/lilyco-tts/models`，其次 `~/tts-lab/models`）
+  - `SENSEVOICE_MODEL_DIR`：SenseVoice ONNX 目录（默认 `~/.dsh/speech-to-text/sensevoice/models/sensevoice-onnx`）
+  - `SHERPA_ONNX_LIB` / `SHERPA_ONNX_LIB_DIR`：`libsherpa-onnx-c-api.so` 路径（默认按 `[paths].lib_candidates` 通配探测）
+  - `SHERPA_NUM_THREADS`：推理线程数（默认 `[ffi].default_threads=4`，上限 `max_threads=16`）
+  - `ZONOS3_GGML_DIR` / `TTS_API_URL`：ZONOS3-Mini 兜底 sidecar 配置
+- 前端所有文案（含语音栈面板）均由 `config/desk.toml [i18n.zh-CN]/[i18n.en-US]` 下发，`web/src/i18n.tsx` 提供
+  `useI18n()` 与 `{placeholder}` 插值，桌面与移动端均支持语言切换且不丢失状态。

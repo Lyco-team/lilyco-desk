@@ -30,6 +30,18 @@ mod tests {
     }
 
     #[test]
+    fn voice_config_parses_and_covers_required_models() {
+        let vc = crate::config::VoiceConfig::load_default_embedded()
+            .expect("embedded voice.toml must parse");
+        assert!(vc.kokoro.model_file.ends_with(".onnx"));
+        assert_eq!(vc.sensevoice.supported_languages.len(), 6);
+        assert_eq!(vc.kokoro_sid.map.get("amiya"), Some(&50));
+        assert!(vc.tts.min_speed < vc.tts.max_speed);
+        assert!(vc.arknights_voice.url_template.contains("{char_id}"));
+        assert_eq!(vc.paths.lib_candidates.len(), 4);
+    }
+
+    #[test]
     fn mechvibes_plus_plus_config_resolves_down_and_up() {
         let raw = r#"{
             "id": "logi-g502",

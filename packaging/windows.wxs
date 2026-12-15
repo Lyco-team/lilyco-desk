@@ -1,0 +1,20 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Lilyco Desk" Manufacturer="Lilyco" Version="$(var.Version)" UpgradeCode="B7C2F5E1-4A93-4D2C-9E61-7D1B6C0A8F42" Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Lilyco Desk is installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Lilyco Desk">
+        <Directory Id="DIST" Name="dist"/>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"/>
+    <Feature Id="Main" Title="Lilyco Desk" Level="1">
+      <Component Directory="INSTALLFOLDER" Id="DeskApp" Guid="*">
+        <File Id="DeskExe" Source="target\release\lilyco-desk.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Lilyco Desk" WorkingDirectory="INSTALLFOLDER" Advertise="yes"/>
+        </File>
+      </Component>
+      <Files Directory="DIST" Include="$(var.Root)\web\dist\**"/>
+    </Feature>
+  </Package>
+</Wix>

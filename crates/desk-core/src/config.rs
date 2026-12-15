@@ -1,8 +1,8 @@
 use crate::error::DeskError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use std::path::Path;
+use std::sync::OnceLock;
 use utoipa::ToSchema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -64,8 +64,22 @@ impl DeskConfig {
             reason: format!("invalid embedded desk.toml: {e}"),
         })
     }
-}
 
+    /// Load runtime config: `DESK_CONFIG` → cwd `config/desk.toml` → embedded fallback.
+    pub fn load_runtime() -> Result<Self, DeskError> {
+        if let Ok(custom) = std::env::var("DESK_CONFIG") {
+            let trimmed = custom.trim();
+            if !trimmed.is_empty() {
+                return Self::load_from_path(Path::new(trimmed));
+            }
+        }
+        let cwd_cfg = Path::new("config/desk.toml");
+        if cwd_cfg.is_file() {
+            return Self::load_from_path(cwd_cfg);
+        }
+        Self::load_default_embedded()
+    }
+}
 
 // ────────────────────────────────────────────────────────────────────────────
 // Voice stack externalized TOML (`config/voice.toml`)

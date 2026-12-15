@@ -8,12 +8,15 @@ export interface I18nValue {
   isEn: boolean;
   /** Translate a TOML i18n key with `{name}` placeholder interpolation. */
   t: (key: string, vars?: Record<string, string | number>) => string;
+  /** Translate with a runtime fallback (for server-supplied provider/tool names). */
+  tr: (key: string, fallback: string) => string;
 }
 
 const fallback: I18nValue = {
   locale: "zh-CN",
   isEn: false,
   t: (key) => key,
+  tr: (_key, fallback) => fallback,
 };
 
 const I18nContext = createContext<I18nValue>(fallback);
@@ -53,10 +56,15 @@ export const I18nProvider: React.FC<{
   locale: LocaleKey;
   children: React.ReactNode;
 }> = ({ i18n, locale, children }) => {
+  const translate = makeTranslator(i18n, locale);
   const value: I18nValue = {
     locale,
     isEn: locale === "en-US",
-    t: makeTranslator(i18n, locale),
+    t: translate,
+    tr: (key, fallback) => {
+      const hit = translate(key);
+      return hit === key ? fallback : hit;
+    },
   };
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 };

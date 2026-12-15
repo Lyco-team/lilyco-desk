@@ -809,6 +809,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "desk-app"
+version = "0.1.0"
+dependencies = [
+ "desk-core",
+ "desk-server",
+ "tao",
+ "tokio",
+ "wry",
+]
+
+[[package]]
 name = "desk-core"
 version = "0.1.0"
 dependencies = [
@@ -852,6 +863,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml 0.8.2",
  "tower-http",
  "utoipa",
 ]

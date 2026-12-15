@@ -553,8 +553,11 @@ impl BrainStore {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM brain_profile ORDER BY key ASC") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))) {
+        if let Ok(mut stmt) = conn.prepare("SELECT key, value FROM brain_profile ORDER BY key ASC")
+        {
+            if let Ok(rows) =
+                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            {
                 for pair in rows.flatten() {
                     out.push(pair);
                 }
@@ -706,7 +709,9 @@ pub async fn download_minicpm_gguf() -> Result<std::path::PathBuf, DeskError> {
     }
     Err(DeskError::NetworkProbe {
         host: "hf-mirror.com".to_string(),
-        reason: "下载 MiniCPM4-0.5B-Q4_K_M.gguf 失败，可手动放入 local_models/MiniCPM4-0.5B-Q4_K_M.gguf".to_string(),
+        reason:
+            "下载 MiniCPM4-0.5B-Q4_K_M.gguf 失败，可手动放入 local_models/MiniCPM4-0.5B-Q4_K_M.gguf"
+                .to_string(),
     })
 }
 
@@ -749,7 +754,10 @@ pub fn open_kuake_login_browser() -> Result<String, DeskError> {
         }
     }
     #[cfg(target_os = "linux")]
-    let opened = std::process::Command::new("xdg-open").arg(url).spawn().is_ok();
+    let opened = std::process::Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .is_ok();
     #[cfg(target_os = "macos")]
     let opened = std::process::Command::new("open").arg(url).spawn().is_ok();
     #[cfg(target_os = "windows")]
@@ -906,8 +914,8 @@ pub async fn run_ambient_companion(
 
     let endpoint = std::env::var("MINICPM_API_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string());
-    let model = std::env::var("MINICPM_MODEL")
-        .unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
+    let model =
+        std::env::var("MINICPM_MODEL").unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
 
     let prompt = format!(
         "当前时间 {}，活跃应用「{}」，推测状态「{}」，今日敲键 {} 次，触发来源 {}。\
@@ -916,7 +924,8 @@ pub async fn run_ambient_companion(
         ctx.local_time, ctx.active_app, ctx.inferred_activity, ctx.keystrokes, trigger, op_name
     );
 
-    if let Some(raw) = call_minicpm(&endpoint, &model, &prompt, "桌面伴侣主动关怀事件").await {
+    if let Some(raw) = call_minicpm(&endpoint, &model, &prompt, "桌面伴侣主动关怀事件").await
+    {
         let mut parts = raw.splitn(2, '|');
         let first = parts.next().unwrap_or("").trim();
         let second = parts.next().map(str::trim).unwrap_or("");
@@ -954,11 +963,36 @@ pub async fn run_ambient_companion(
 
 pub fn discover_ecosystem_tools() -> Vec<EcosystemTool> {
     let specs = [
-        ("kuake", "Quark Cloud CLI (kuake)", "kuake", "列出/搜索/下载夸克网盘文件"),
-        ("umi-ocr", "Umi-OCR (Paddle)", "umi-ocr", "本地高精度中文图片文字识别"),
-        ("tesseract", "Tesseract OCR", "tesseract", "轻量离线 CLI OCR 识别"),
-        ("chsrc", "chsrc 换源工具", "chsrc", "全平台软件源测速与一键切换"),
-        ("lilyco", "Lilyco App CLI", "lilyco", "Lilyco 生态应用注册与调度"),
+        (
+            "kuake",
+            "Quark Cloud CLI (kuake)",
+            "kuake",
+            "列出/搜索/下载夸克网盘文件",
+        ),
+        (
+            "umi-ocr",
+            "Umi-OCR (Paddle)",
+            "umi-ocr",
+            "本地高精度中文图片文字识别",
+        ),
+        (
+            "tesseract",
+            "Tesseract OCR",
+            "tesseract",
+            "轻量离线 CLI OCR 识别",
+        ),
+        (
+            "chsrc",
+            "chsrc 换源工具",
+            "chsrc",
+            "全平台软件源测速与一键切换",
+        ),
+        (
+            "lilyco",
+            "Lilyco App CLI",
+            "lilyco",
+            "Lilyco 生态应用注册与调度",
+        ),
     ];
     specs
         .into_iter()
@@ -1091,7 +1125,10 @@ pub(crate) async fn run_local_ocr(image_path: &Path) -> BrainToolStep {
                         if !lines.is_empty() {
                             return BrainToolStep {
                                 tool: "umi-ocr".to_string(),
-                                action: format!("POST 127.0.0.1:1224/api/ocr ({})", image_path.display()),
+                                action: format!(
+                                    "POST 127.0.0.1:1224/api/ocr ({})",
+                                    image_path.display()
+                                ),
                                 ok: true,
                                 output_preview: lines.join("\n").chars().take(600).collect(),
                             };
@@ -1120,7 +1157,10 @@ pub(crate) async fn run_local_ocr(image_path: &Path) -> BrainToolStep {
                 action: format!("tesseract {} stdout -l chi_sim+eng", image_path.display()),
                 ok: out.status.success() && !text.is_empty(),
                 output_preview: if text.is_empty() {
-                    String::from_utf8_lossy(&out.stderr).chars().take(240).collect()
+                    String::from_utf8_lossy(&out.stderr)
+                        .chars()
+                        .take(240)
+                        .collect()
                 } else {
                     text.chars().take(600).collect()
                 },
@@ -1461,7 +1501,11 @@ pub async fn execute_registered_tool(
             };
             let tmp_dest = std::env::temp_dir().join("lilyco_kuake_ocr_target.png");
             let mut dl_cmd = Command::new(kuake_bin);
-            dl_cmd.args(["download", &remote_path, tmp_dest.to_string_lossy().as_ref()]);
+            dl_cmd.args([
+                "download",
+                &remote_path,
+                tmp_dest.to_string_lossy().as_ref(),
+            ]);
             if let Some(cookie) = store.get_secret("KUAKE_COOKIE") {
                 dl_cmd.env("KUAKE_COOKIE", cookie);
             }
@@ -1506,7 +1550,11 @@ pub async fn execute_registered_tool(
             ),
         },
         "schedule_add" => {
-            let title = if arg.is_empty() { "未命名日程" } else { arg };
+            let title = if arg.is_empty() {
+                "未命名日程"
+            } else {
+                arg
+            };
             match store.add_schedule("待办", title) {
                 Ok(item) => (
                     BrainToolStep {
@@ -1565,7 +1613,13 @@ pub async fn execute_registered_tool(
                     "未检索到相关历史记忆".to_string()
                 } else {
                     mems.iter()
-                        .map(|m| format!("[{}] {}", m.title, m.content.chars().take(100).collect::<String>()))
+                        .map(|m| {
+                            format!(
+                                "[{}] {}",
+                                m.title,
+                                m.content.chars().take(100).collect::<String>()
+                            )
+                        })
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
@@ -1622,7 +1676,10 @@ pub async fn execute_registered_tool(
                     tool: "market_install".to_string(),
                     action: format!("install({})", spec.name),
                     ok: true,
-                    output_preview: format!("已从 Lilyco 工具市场安装 `{}`（{}）", spec.name, spec.description),
+                    output_preview: format!(
+                        "已从 Lilyco 工具市场安装 `{}`（{}）",
+                        spec.name, spec.description
+                    ),
                 },
                 Vec::new(),
             ),
@@ -1639,10 +1696,17 @@ pub async fn execute_registered_tool(
         other => {
             // 1. Hot-loaded declarative TOML providers (`config/providers/*.toml`)
             if let Some((_prov, def)) = crate::provider::find_provider_tool(other) {
-                return (crate::provider::execute_provider_tool(&def, arg).await, Vec::new());
+                return (
+                    crate::provider::execute_provider_tool(&def, arg).await,
+                    Vec::new(),
+                );
             }
             // 2. Runtime-registered custom SQLite tools
-            if let Some(spec) = store.list_installed_tools().into_iter().find(|t| t.name == other) {
+            if let Some(spec) = store
+                .list_installed_tools()
+                .into_iter()
+                .find(|t| t.name == other)
+            {
                 if spec.kind == "http" {
                     return (execute_http_tool(&spec, arg).await, Vec::new());
                 }
@@ -1655,7 +1719,9 @@ pub async fn execute_registered_tool(
                     tool: other.to_string(),
                     action: format!("{other}({arg})"),
                     ok: false,
-                    output_preview: format!("未知或未安装的工具 `{other}`，可在 config/providers/ 或工具市场添加"),
+                    output_preview: format!(
+                        "未知或未安装的工具 `{other}`，可在 config/providers/ 或工具市场添加"
+                    ),
                 },
                 Vec::new(),
             )
@@ -1676,7 +1742,11 @@ pub async fn run_brain_agent(
     }
 
     let colibri_ep = "http://127.0.0.1:8000/v1/chat/completions".to_string();
-    let (endpoint, model) = if let Some(ep) = req.minicpm_endpoint.clone().filter(|s| !s.trim().is_empty()) {
+    let (endpoint, model) = if let Some(ep) = req
+        .minicpm_endpoint
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+    {
         let m = req
             .minicpm_model
             .clone()
@@ -1717,7 +1787,8 @@ pub async fn run_brain_agent(
     valid_names.push("market_install".to_string());
     let profile_items = store.list_profile();
     if !profile_items.is_empty() {
-        catalog_prompt.push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
+        catalog_prompt
+            .push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
         for (k, v) in &profile_items {
             catalog_prompt.push_str(&format!("- {k}: {v}\n"));
         }
@@ -1744,16 +1815,8 @@ pub async fn run_brain_agent(
     );
 
     // Multi-step ReAct loop (up to 2 sequential tool steps, e.g. ip_geo -> weather)
-    let turn1 = call_minicpm_conversation(
-        &endpoint,
-        &model,
-        &catalog_prompt,
-        &[],
-        prompt,
-        96,
-        0.1,
-    )
-    .await;
+    let turn1 =
+        call_minicpm_conversation(&endpoint, &model, &catalog_prompt, &[], prompt, 96, 0.1).await;
 
     let (reply, used_minicpm) = match turn1 {
         Some(raw) => {
@@ -1843,7 +1906,11 @@ pub async fn run_brain_agent(
         )
     };
     let saved = store.add_memory(
-        if steps.is_empty() { "episodic" } else { source_tool },
+        if steps.is_empty() {
+            "episodic"
+        } else {
+            source_tool
+        },
         &prompt.chars().take(48).collect::<String>(),
         &mem_content,
         source_tool,
@@ -1977,41 +2044,52 @@ pub async fn run_brain_agent_stream(
     }
 
     let colibri_ep = "http://127.0.0.1:8000/v1/chat/completions".to_string();
-    let (endpoint, model, engine_label) =
-        if let Some(ep) = req.minicpm_endpoint.clone().filter(|s| !s.trim().is_empty()) {
-            let is_colibri = ep.contains(":8000");
-            let m = req
-                .minicpm_model
+    let (endpoint, model, engine_label) = if let Some(ep) = req
+        .minicpm_endpoint
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let is_colibri = ep.contains(":8000");
+        let m = req
+            .minicpm_model
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                if is_colibri {
+                    "bonsai-4b".to_string()
+                } else {
+                    "MiniCPM4-0.5B-Q4_K_M".to_string()
+                }
+            });
+        (
+            ep,
+            m,
+            if is_colibri {
+                "colibri"
+            } else {
+                "embedded-llama"
+            },
+        )
+    } else if check_minicpm_online(&colibri_ep).await {
+        (
+            colibri_ep,
+            req.minicpm_model
                 .clone()
                 .filter(|s| !s.trim().is_empty())
-                .unwrap_or_else(|| {
-                    if is_colibri {
-                        "bonsai-4b".to_string()
-                    } else {
-                        "MiniCPM4-0.5B-Q4_K_M".to_string()
-                    }
-                });
-            (ep, m, if is_colibri { "colibri" } else { "embedded-llama" })
-        } else if check_minicpm_online(&colibri_ep).await {
-            (
-                colibri_ep,
-                req.minicpm_model
-                    .clone()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or_else(|| "bonsai-4b".to_string()),
-                "colibri",
-            )
-        } else {
-            (
-                std::env::var("MINICPM_API_URL")
-                    .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string()),
-                req.minicpm_model
-                    .clone()
-                    .or_else(|| std::env::var("MINICPM_MODEL").ok())
-                    .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string()),
-                "embedded-llama",
-            )
-        };
+                .unwrap_or_else(|| "bonsai-4b".to_string()),
+            "colibri",
+        )
+    } else {
+        (
+            std::env::var("MINICPM_API_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:4897/v1/chat/completions".to_string()),
+            req.minicpm_model
+                .clone()
+                .or_else(|| std::env::var("MINICPM_MODEL").ok())
+                .unwrap_or_else(|| "MiniCPM4-0.5B-Q4_K_M".to_string()),
+            "embedded-llama",
+        )
+    };
 
     let _ = tx
         .send(serde_json::json!({
@@ -2028,7 +2106,8 @@ pub async fn run_brain_agent_stream(
     valid_names.push("market_install".to_string());
     let profile_items = store.list_profile();
     if !profile_items.is_empty() {
-        catalog_prompt.push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
+        catalog_prompt
+            .push_str("\n\n用户长期画像记忆（必须优先遵循，如查天气时使用用户常住城市）：\n");
         for (k, v) in &profile_items {
             catalog_prompt.push_str(&format!("- {k}: {v}\n"));
         }
@@ -2055,7 +2134,8 @@ pub async fn run_brain_agent_stream(
     );
 
     let mut steps: Vec<BrainToolStep> = Vec::new();
-    let turn1 = call_minicpm_conversation(&endpoint, &model, &catalog_prompt, &[], &prompt, 96, 0.1).await;
+    let turn1 =
+        call_minicpm_conversation(&endpoint, &model, &catalog_prompt, &[], &prompt, 96, 0.1).await;
 
     let final_reply: String;
     let mut final_tps: f64 = 0.0;
@@ -2108,9 +2188,16 @@ pub async fn run_brain_agent_stream(
                     "你是明日方舟干员阿米娅，称呼用户为博士。必须严格按以下工具真实输出用简洁中文回答，严禁篡改时间、数字、温度或错误信息，不要编造也不要反问。\n{}",
                     obs.chars().take(480).collect::<String>()
                 );
-                if let Some(m) =
-                    stream_openai_completion(&endpoint, &model, &sys2, &prompt, 180, &tx, turn_started)
-                        .await
+                if let Some(m) = stream_openai_completion(
+                    &endpoint,
+                    &model,
+                    &sys2,
+                    &prompt,
+                    180,
+                    &tx,
+                    turn_started,
+                )
+                .await
                 {
                     final_tps = m.tokens_per_sec;
                     final_ttft = m.ttft_ms;
@@ -2172,7 +2259,11 @@ pub async fn run_brain_agent_stream(
     };
     let saved_id = store
         .add_memory(
-            if steps.is_empty() { "episodic" } else { source_tool },
+            if steps.is_empty() {
+                "episodic"
+            } else {
+                source_tool
+            },
             &prompt.chars().take(48).collect::<String>(),
             &mem_content,
             source_tool,

@@ -55,13 +55,16 @@ fn expand_tilde(raw: &str) -> PathBuf {
 
 fn candidates_from(raw: &[String]) -> Vec<PathBuf> {
     if let Some(home) = user_home_dir() {
-        return raw.iter().map(|p| {
-            if let Some(rest) = p.strip_prefix("~/") {
-                home.join(rest)
-            } else {
-                PathBuf::from(p)
-            }
-        }).collect();
+        return raw
+            .iter()
+            .map(|p| {
+                if let Some(rest) = p.strip_prefix("~/") {
+                    home.join(rest)
+                } else {
+                    PathBuf::from(p)
+                }
+            })
+            .collect();
     }
     raw.iter().map(|p| expand_tilde(p)).collect()
 }
@@ -112,10 +115,7 @@ pub fn sensevoice_dir() -> PathBuf {
     }
     let candidates = candidates_from(&cfg.paths.sensevoice_roots);
     let model_file = &cfg.sensevoice.model_file;
-    if let Some(found) = candidates
-        .iter()
-        .find(|dir| dir.join(model_file).is_file())
-    {
+    if let Some(found) = candidates.iter().find(|dir| dir.join(model_file).is_file()) {
         return found.clone();
     }
     candidates
@@ -560,10 +560,7 @@ fn build_learn_plan(
         limit,
         skip_asr: req.skip_asr.unwrap_or(false),
         clips,
-        manual_transcript: req
-            .transcript
-            .clone()
-            .filter(|t| !t.trim().is_empty()),
+        manual_transcript: req.transcript.clone().filter(|t| !t.trim().is_empty()),
     })
 }
 
@@ -704,10 +701,7 @@ fn build_reference_status(
     }
 }
 
-async fn ensure_16k_wav(
-    mp3_path: &Path,
-    wav_path: &Path,
-) -> Result<(Vec<f32>, u32, f32), String> {
+async fn ensure_16k_wav(mp3_path: &Path, wav_path: &Path) -> Result<(Vec<f32>, u32, f32), String> {
     if !wav_path.is_file() {
         let status = tokio::process::Command::new("ffmpeg")
             .args(["-y", "-loglevel", "error", "-i"])
@@ -807,7 +801,9 @@ pub async fn check_tts_status() -> TtsStatus {
         zonos_installed,
         tts_endpoint: endpoint,
         active_backend,
-        architecture_note: tcfg.architecture_note.replace("{voices}", &kokoro_voices.to_string()),
+        architecture_note: tcfg
+            .architecture_note
+            .replace("{voices}", &kokoro_voices.to_string()),
         local_runtime_available,
         local_tts_installed,
         local_tts_model: kokoro_dir().to_string_lossy().to_string(),
@@ -932,8 +928,8 @@ async fn synthesize_local(
     }
     if backend == "auto" {
         if let Some(char_id) = req.char_id.as_deref().filter(|s| !s.is_empty()) {
-            let has_ref = zipvoice_installed()
-                && reference_status(Some(char_id)).active_reference.is_some();
+            let has_ref =
+                zipvoice_installed() && reference_status(Some(char_id)).active_reference.is_some();
             if has_ref {
                 if let Ok(result) =
                     synthesize_zipvoice(&norm, char_id, req.voice.clone(), speed).await
@@ -968,7 +964,11 @@ async fn synthesize_kokoro(
             sr = chunk_sr;
             all_samples.append(&mut s);
         }
-        Ok((encode_wav(&all_samples, sr), sr, all_samples.len() as f32 / sr as f32))
+        Ok((
+            encode_wav(&all_samples, sr),
+            sr,
+            all_samples.len() as f32 / sr as f32,
+        ))
     })
     .await?;
     Ok(wav)
@@ -1051,15 +1051,18 @@ async fn synthesize_zipvoice(
     ) else {
         return Err(DeskError::InvalidInput {
             field: "char_id".to_string(),
-            reason: format!("干员 {char_id} 尚无已学习的语音参考，请先 POST /api/tts/reference/learn"),
+            reason: format!(
+                "干员 {char_id} 尚无已学习的语音参考，请先 POST /api/tts/reference/learn"
+            ),
         });
     };
     let wav_bytes = std::fs::read(&active).map_err(|e| DeskError::Storage {
         reason: format!("read reference wav {}: {e}", active),
     })?;
-    let (mut ref_samples, ref_sr) = decode_wav(&wav_bytes).map_err(|reason| DeskError::Storage {
-        reason: format!("decode reference wav {}: {reason}", active),
-    })?;
+    let (mut ref_samples, ref_sr) =
+        decode_wav(&wav_bytes).map_err(|reason| DeskError::Storage {
+            reason: format!("decode reference wav {}: {reason}", active),
+        })?;
     if ref_sr != 16000 {
         ref_samples = resample_linear(&ref_samples, ref_sr, 16000);
     }
@@ -1320,10 +1323,14 @@ pub async fn transcribe_url(url: &str, language: Option<&str>) -> Result<AsrTran
             host: host.clone(),
             reason: e.to_string(),
         })?;
-    let resp = client.get(url).send().await.map_err(|e| DeskError::NetworkProbe {
-        host: host.clone(),
-        reason: e.to_string(),
-    })?;
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| DeskError::NetworkProbe {
+            host: host.clone(),
+            reason: e.to_string(),
+        })?;
     if !resp.status().is_success() {
         return Err(DeskError::NetworkProbe {
             host,
@@ -1513,9 +1520,8 @@ mod tests {
             r#"{"wav_base64":"AAAA","language":"zh"}"#,
         );
         assert!(parsed.is_ok());
-        let rejected = serde_json::from_str::<AsrTranscribeRequest>(
-            r#"{"wav_base64":"AAAA","injected":"x"}"#,
-        );
+        let rejected =
+            serde_json::from_str::<AsrTranscribeRequest>(r#"{"wav_base64":"AAAA","injected":"x"}"#);
         assert!(rejected.is_err());
     }
 

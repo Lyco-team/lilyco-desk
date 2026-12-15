@@ -58,21 +58,24 @@ pub fn capture_monitor(monitor_index: usize) -> Result<ScreenshotResult, DeskErr
             tool: "xcap".to_string(),
             hint: format!("Screen capture unavailable: {e}"),
         })?;
-        let monitor = monitors
-            .into_iter()
-            .nth(monitor_index)
-            .ok_or_else(|| DeskError::InvalidInput {
-                field: "monitor_index".to_string(),
-                reason: "monitor index out of range".to_string(),
-            })?;
+        let monitor =
+            monitors
+                .into_iter()
+                .nth(monitor_index)
+                .ok_or_else(|| DeskError::InvalidInput {
+                    field: "monitor_index".to_string(),
+                    reason: "monitor index out of range".to_string(),
+                })?;
 
         let name = monitor
             .name()
             .unwrap_or_else(|_| format!("Monitor {}", monitor_index + 1));
-        let rgba = monitor.capture_image().map_err(|e| DeskError::SidecarUnavailable {
-            tool: "xcap".to_string(),
-            hint: format!("Capture frame failed: {e}"),
-        })?;
+        let rgba = monitor
+            .capture_image()
+            .map_err(|e| DeskError::SidecarUnavailable {
+                tool: "xcap".to_string(),
+                hint: format!("Capture frame failed: {e}"),
+            })?;
 
         let width = rgba.width();
         let height = rgba.height();

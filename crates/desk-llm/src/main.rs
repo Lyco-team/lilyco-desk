@@ -8,9 +8,9 @@ use axum::{
 use serde::Deserialize;
 #[cfg(feature = "embedded-llama")]
 use serde::Serialize;
-use std::{net::SocketAddr, path::PathBuf};
 #[cfg(feature = "embedded-llama")]
 use std::sync::Arc;
+use std::{net::SocketAddr, path::PathBuf};
 use tower_http::cors::CorsLayer;
 
 #[derive(Clone)]
@@ -122,10 +122,8 @@ fn run_embedded_llama_inference(
     ctx.decode(&mut batch)
         .map_err(|e| format!("prompt decode failed: {e}"))?;
 
-    let mut sampler = LlamaSampler::chain_simple([
-        LlamaSampler::temp(0.45),
-        LlamaSampler::dist(42),
-    ]);
+    let mut sampler =
+        LlamaSampler::chain_simple([LlamaSampler::temp(0.45), LlamaSampler::dist(42)]);
     let mut output_bytes: Vec<u8> = Vec::new();
     let max_gen = max_tokens.clamp(32, 512) as usize;
 
@@ -158,7 +156,10 @@ async fn post_chat_completions(
     // Format ChatML prompt (native format for OpenBMB MiniCPM4-0.5B)
     let mut prompt = String::new();
     for m in &req.messages {
-        prompt.push_str(&format!("<|im_start|>{}\n{}<|im_end|>\n", m.role, m.content));
+        prompt.push_str(&format!(
+            "<|im_start|>{}\n{}<|im_end|>\n",
+            m.role, m.content
+        ));
     }
     prompt.push_str("<|im_start|>assistant\n");
 
@@ -219,8 +220,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("DESK_GGUF_PATH")
             .unwrap_or_else(|_| "local_models/MiniCPM4-0.5B-Q4_K_M.gguf".to_string()),
     );
-    let model_name = std::env::var("DESK_LLM_MODEL")
-        .unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
+    let model_name =
+        std::env::var("DESK_LLM_MODEL").unwrap_or_else(|_| "MiniCPM4-0.5B-Q4_K_M".to_string());
     let port: u16 = std::env::var("DESK_LLM_PORT")
         .ok()
         .and_then(|s| s.parse().ok())

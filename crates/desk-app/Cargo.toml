@@ -1,0 +1,20 @@
+[package]
+name = "desk-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lilyco-desk"
+path = "src/main.rs"
+
+[features]
+default = []
+webview = ["dep:tao", "dep:wry"]
+
+[dependencies]
+desk-core = { path = "../desk-core" }
+desk-server = { path = "../desk-server" }
+tokio.workspace = true
+tao = { version = "0.33", optional = true }
+wry = { version = "0.51", optional = true }

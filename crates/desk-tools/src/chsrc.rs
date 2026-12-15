@@ -58,10 +58,13 @@ pub async fn run_chsrc(action: &str, target: &str) -> Result<ChsrcOutput, DeskEr
         cmd.arg(&clean_target);
     }
 
-    let output = cmd.output().await.map_err(|_| DeskError::SidecarUnavailable {
-        tool: "chsrc".to_string(),
-        hint: "Install chsrc CLI into PATH or compile references/chsrc/chsrc".to_string(),
-    })?;
+    let output = cmd
+        .output()
+        .await
+        .map_err(|_| DeskError::SidecarUnavailable {
+            tool: "chsrc".to_string(),
+            hint: "Install chsrc CLI into PATH or compile references/chsrc/chsrc".to_string(),
+        })?;
 
     let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let err_text = String::from_utf8_lossy(&output.stderr).trim().to_string();

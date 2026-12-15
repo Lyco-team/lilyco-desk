@@ -1,0 +1,24 @@
+[package]
+name = "desk-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立 workspace：不并入根 workspace，避免改变根包依赖解析与发布 profile。
+[workspace]
+
+[lib]
+name = "desk_android"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+# 复用与桌面完全同一份本机服务装配（desk_server::serve_ready），前端 dist 一行不改。
+desk-server = { path = "../crates/desk-server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

@@ -27,8 +27,12 @@ lilyco-desk/
 ├── crates/
 │   ├── desk-core/   # 纯领域内核（Pet 状态机、MechVibes++ 双段音效模型、TOML/i18n、DeskError）
 │   ├── desk-tools/  # 跨平台工具适配器（SQLite 剪贴板、chsrc 外部 Sidecar、GitHub/Steam 测速）
-│   └── desk-server/ # 无头 Axum REST + OpenAPI 3.1 (/openapi.json) + WebSocket 实时事件
-├── docs/            # 立案书、参考来源防火墙、架构文档
+│   ├── desk-server/ # lib: Axum REST + OpenAPI 3.1 + 静态托管 + 回环安全闸；bin: 开发服务
+│   └── desk-app/    # bin `lilyco-desk`：tao/wry 原生 WebView 窗口壳 + --headless 模式
+├── android/         # 独立 workspace：JNI cdylib + 纯 Framework WebView 壳 + 命令行 APK 打包
+├── packaging/       # AppImage / MSI / DMG 打包脚本与 Linux GUI 冒烟测试
+├── config/          # 外置业务配置与中英双语 i18n（desk.toml / voice.toml / providers）
+├── docs/            # 立案书、参考来源防火墙、架构与桌面交付文档
 └── web/             # React + TS + Tailwind 四断点响应式前端（PC 桌面 / Android 手机通吃）
 ```
 
@@ -40,3 +44,12 @@ lilyco-desk/
 2. **触控与安全区**：移动端输入字号 `≥ 16px`、按钮热区 `≥ 44px`（`min-h-11`）、底部预留 `env(safe-area-inset-bottom)`。
 3. **完整中英双语（零残留）**：所有文案由 `config/desk.toml` 下发，支持一键切换 `zh-CN / en-US` 并保留当前状态。
 4. **严格许可边界**：核心 Workspace 100% MIT/Apache-2.0；`chsrc` 仅以白名单外部子进程调用，绝不静态链接 GPL 源码。
+
+---
+
+## 4. 桌面客户端落地形态（m20，2026-12-15）
+
+- **宿主壳最终实现**：不是直接依赖 Tauri v2 全家桶，而是与 Moji 对齐的轻量 `tao` + `wry`（`crates/desk-app`，`webview` feature 可选），同一份 `desk_server::serve_ready` 同时服务桌面窗口、Android JNI WebView 与 `--headless` 自动化。
+- **静态托管与安全**：`desk-server` 内置前端 `dist/` 托管、SPA 兜底、`/api/*` JSON 404；回环 Host 校验与跨站 Origin 写操作拦截组成本机服务安全闸。
+- **运行时数据目录**：安装版自动播种配置与模型目录到 `DESK_HOME` / XDG 配置目录，已存在文件不覆盖；开发模式保持仓库目录。
+- **四端交付**：Linux AppImage（CI 真实窗口冒烟）、Windows MSI（CI `windows-latest` 安装/启动/卸载）、macOS DMG（CI `macos-latest`）、Android ARM64 APK（NDK 交叉编译 + `apksigner verify`）。详见 [DESKTOP_CLIENT.md](DESKTOP_CLIENT.md)。

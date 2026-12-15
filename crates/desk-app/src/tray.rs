@@ -164,10 +164,15 @@ impl Session {
 
     /// 切换开机自启：写入平台唯一真源，并按实际落盘结果回写勾选状态。
     pub fn toggle_autostart(&self) {
-        let want = !self.autostart.is_checked();
+        // CheckMenuItem 被点击时框架会先翻转自身勾选状态再发菜单事件，
+        // 所以这里以「点击后的期望状态」为准，而不是再取反。
+        let want = self.autostart.is_checked();
         match set_autostart(want, AUTOSTART_PORT) {
             Ok(()) => self.autostart.set_checked(autostart_enabled()),
-            Err(e) => eprintln!("[lilyco-desk] 开机自启设置失败: {e}"),
+            Err(e) => {
+                eprintln!("[lilyco-desk] 开机自启设置失败: {e}");
+                self.autostart.set_checked(autostart_enabled());
+            }
         }
     }
 }

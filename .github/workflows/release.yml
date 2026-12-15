@@ -70,6 +70,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/windows.ps1
+      - name: One-click install.ps1 end-to-end (local BaseUrl)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
+          $msi = "Lilyco-Desk-$ver-windows-x86_64.msi"
+          if (!(Test-Path $msi)) { throw "Missing $msi" }
+          $hash = (Get-FileHash $msi -Algorithm SHA256).Hash.ToLower()
+          "$hash  $msi" | Set-Content -Encoding ascii SHA256SUMS
+          ./install/install.ps1 -Version "v$ver" -BaseUrl "$PWD"
+          $exe = Join-Path $env:ProgramFiles "Lilyco Desk\lilyco-desk.exe"
+          if (!(Test-Path $exe)) { throw "install.ps1 did not install exe" }
+          $desktop = Get-ChildItem ([Environment]::GetFolderPath("Desktop")) -Filter "Lilyco Desk.lnk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (!$desktop) { throw "install.ps1 did not create desktop shortcut" }
+          ./install/install.ps1 -Uninstall
+          if (Test-Path $exe) { throw "install.ps1 -Uninstall did not remove exe" }
+          Write-Host "install.ps1 end-to-end OK"
       - name: Create and verify macOS DMG
         if: runner.os == 'macOS'
         run: bash packaging/macos.sh
@@ -120,13 +138,26 @@ jobs:
           path: dist-all
           pattern: release-*
           merge-multiple: true
+      - name: Add one-click install scripts & guide
+        run: |
+          cp install/install.sh install/install.ps1 docs/INSTALL.md dist-all/
+          chmod +x dist-all/install.sh
+          ls -l dist-all/install.sh dist-all/install.ps1 dist-all/INSTALL.md
       - name: Generate SHA256SUMS
         working-directory: dist-all
-        run: sha256sum * > SHA256SUMS.txt
+        run: |
+          # 校验和文件名同时提供 SHA256SUMS（install.sh / install.ps1 读取）
+          sha256sum * > SHA256SUMS
+          cp SHA256SUMS SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
           body: |
-            Windows x64 安装 MSI，需 WebView2。Linux x64 给 AppImage 添加执行权限后运行，需 GTK3 和 WebKitGTK 4.1；无 FUSE 时加 --appimage-extract-and-run。
-            macOS Apple Silicon 打开 DMG，将 Lilyco Desk 拖入应用程序。Windows 未签名，macOS 临时签名且未公证。Android ARM64 为测试签名，安装前请备份数据。
+            ## 一键安装
+            - Linux / macOS: `curl -fsSL https://github.com/Lyco-team/lilyco-desk/releases/latest/download/install.sh | bash`
+            - Windows (PowerShell): `irm https://github.com/Lyco-team/lilyco-desk/releases/latest/download/install.ps1 | iex`
+            - 卸载：Linux/macOS 给 `install.sh` 传 `--uninstall`；Windows 运行 `install.ps1 -Uninstall`（详见 INSTALL.md）。
+
+            ## 手动安装
+            Windows x64 安装 MSI（开始菜单与桌面快捷方式），需 WebView2。Linux x64 AppImage 自带包内 `install.sh`（`~/.local/opt/lilyco-desk` + 菜单/桌面图标 + 开机自启），运行时需 GTK3 和 WebKitGTK 4.1，无 FUSE 时加 `--appimage-extract-and-run`。macOS Apple Silicon 打开 DMG，将 Lilyco Desk 拖入应用程序（或运行卷内 `install-macos.sh`）。Windows 未签名，macOS 临时签名且未公证。Android ARM64 为测试签名，安装前请备份数据。
           files: dist-all/*

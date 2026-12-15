@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux desktop headers (xcap / arboard / wry / rdev)
-        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libxtst-dev libxi-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libclang-dev pkg-config clang
+        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libxtst-dev libxi-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libclang-dev pkg-config clang desktop-file-utils
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -31,6 +31,55 @@ jobs:
         run: cargo test --workspace
       - name: Run cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Validate install scripts & Linux desktop installer
+        run: |
+          set -euo pipefail
+          bash -n install/install.sh
+          bash -n packaging/linux-install.sh
+          bash -n packaging/macos-install.sh
+          python3 - <<'PY'
+          import pathlib
+          ps = pathlib.Path("install/install.ps1").read_text(encoding="utf-8")
+          for token in ["param(", "Invoke-WebRequest", "SHA256SUMS", "WScript.Shell", "CreateShortcut", "msiexec", "-Uninstall"]:
+              assert token in ps, f"install.ps1 缺少 {token}"
+          print("install.ps1 keywords OK")
+          PY
+          # 包内 Linux 安装器：假 HOME 下安装（跳过启动）→ 校验文件 → 幂等重跑 → 卸载
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          mkdir -p "$d/pkg/dist" "$d/home/.config" "$d/home/Desktop"
+          echo '<html></html>' > "$d/pkg/dist/index.html"
+          printf '#!/usr/bin/env bash\nif [ "$1" = "--help" ]; then echo "lilyco-desk 0.1.0 test"; exit 0; fi\nexit 0\n' > "$d/pkg/AppRun"
+          chmod +x "$d/pkg/AppRun"
+          cp packaging/linux-install.sh "$d/pkg/install.sh"
+          mkdir -p "$d/pkg/icons"
+          for size in 48 64 128 256 512; do
+            printf 'png' > "$d/pkg/icons/${size}x${size}.png"
+          done
+          export HOME="$d/home" XDG_CONFIG_HOME="$d/home/.config" LILYCO_DESK_SKIP_START=1
+          bash "$d/pkg/install.sh" | tee "$d/install.log"
+          grep -q "已安装到" "$d/install.log"
+          test -x "$d/home/.local/opt/lilyco-desk/lilyco-desk"
+          test -x "$d/home/.local/opt/lilyco-desk/open.sh"
+          test -f "$d/home/.local/opt/lilyco-desk/dist/index.html"
+          test -f "$d/home/.local/share/applications/top.lilyco42.desk.desktop"
+          test -f "$d/home/Desktop/Lilyco Desk.desktop"
+          test -f "$d/home/.config/autostart/top.lilyco42.desk.desktop"
+          grep -q -- "--port 4895 --minimized" "$d/home/.config/autostart/top.lilyco42.desk.desktop"
+          test -f "$d/home/.local/share/icons/hicolor/512x512/apps/top.lilyco42.desk.png"
+          desktop-file-validate "$d/home/.local/share/applications/top.lilyco42.desk.desktop"
+          # 幂等：再装一次不报错
+          bash "$d/pkg/install.sh" >/dev/null
+          # 卸载：清掉入口与程序，保留数据目录
+          mkdir -p "$d/home/.config/lilyco-desk"
+          echo keep > "$d/home/.config/lilyco-desk/desk.toml"
+          "$d/home/.local/opt/lilyco-desk/install.sh" --uninstall
+          test ! -e "$d/home/.local/opt/lilyco-desk"
+          test ! -e "$d/home/.local/share/applications/top.lilyco42.desk.desktop"
+          test ! -e "$d/home/Desktop/Lilyco Desk.desktop"
+          test ! -e "$d/home/.config/autostart/top.lilyco42.desk.desktop"
+          test -f "$d/home/.config/lilyco-desk/desk.toml"
+          echo "Linux desktop installer install/idempotent/uninstall OK"
       - name: Build desktop shell with native WebView
         run: |
           cargo build --release -p desk-app --features webview
@@ -97,4 +146,12 @@ jobs:
       - name: Build and smoke-test AppImage (real window)
         run: |
           bash packaging/linux.sh
+          # AppImage 内必须带包内安装器、多尺寸图标与便携启动器
+          appimage="$(realpath "$(ls Lilyco-Desk-*-linux-x86_64.AppImage | head -1)")"
+          tmp="$(mktemp -d)"
+          (cd "$tmp" && "$appimage" --appimage-extract >/dev/null)
+          test -x "$tmp/squashfs-root/install.sh"
+          test -x "$tmp/squashfs-root/start.sh"
+          test -f "$tmp/squashfs-root/icons/512x512.png"
+          rm -rf "$tmp"
           xvfb-run -a bash packaging/test-linux.sh

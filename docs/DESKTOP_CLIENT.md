@@ -34,19 +34,22 @@
 | 项 | 说明 |
 | --- | --- |
 | 二进制 | `lilyco-desk`（`desk-app`） |
-| 特性 | `default = []`；`webview = ["dep:tao", "dep:wry"]`（无特性时自动退化为纯服务，便于服务器/CI 检查） |
-| CLI | `--headless`、`--port <N>`、`--dist <DIR>`、`--config <FILE>`、`--db <PATH>`、`--version`、`--help` |
+| 特性 | `default = []`；`webview = ["dep:tao", "dep:wry", "dep:image", "dep:tray-icon", ...平台自启/消息泵依赖]`（无特性时自动退化为纯服务，便于服务器/CI 检查） |
+| CLI | `--headless`、`--minimized`、`--port <N>`、`--dist <DIR>`、`--config <FILE>`、`--db <PATH>`、`--version`、`--help` |
 | 端口 | 窗口模式默认 `0`（系统挑空闲回环端口，日志打印 `Lilyco Desk server listening on http://127.0.0.1:<port>`）；`--headless` 默认 `4895` |
 | 窗口 | `tao` 窗口标题 `Lilyco Desk`，默认 1200×820，最小 360×560，标题栏/任务栏窗口图标来自内嵌的 `packaging/lilyco-desk-256.png` |
 | 导航白名单 | 仅同端口回环 origin；外链 `http(s)` 交给系统浏览器（`xdg-open` / `open` / `rundll32.exe url.dll,FileProtocolHandler`），不把主窗口带走 |
+| 系统托盘 | `crates/desk-app/src/tray.rs`：`tray-icon 0.25.1`（`ksni` 纯 Rust D-Bus StatusNotifierItem，无 GTK3/libappindicator），菜单文案来自 `config/desk.toml` 的 `tray_*` i18n；左键显示主窗口，菜单「打开主界面 / 弹出置顶桌宠 / 开机自启 / 退出」；有托盘时关闭按钮隐藏到托盘，托盘不可用自动降级普通窗口 |
+| 开机自启 | 三平台唯一真源：Linux `${XDG_CONFIG_HOME:-~/.config}/autostart/top.lilyco42.desk.desktop`（与包内安装器共用同一文件）；Windows `HKCU\...\Run` 的 `LilycoDesk`；macOS `~/Library/LaunchAgents/top.lilyco42.desk.plist`；登录参数 `--port 4895 --minimized`（AppImage 记录 `$APPIMAGE` 原路径并加 `--appimage-extract-and-run`） |
+| 图标 | 窗口图标内嵌 `packaging/lilyco-desk-256.png`；托盘内嵌 `packaging/tray-icon-64.rgba`；Windows exe 由 `build.rs` + `packaging/lilyco-desk.ico` 嵌入图标与版本资源；macOS `.icns` 来自 `packaging/lilyco-desk-1024.png`；前端 favicon 为 `web/public/favicon.svg` |
 
 ## 3. 打包脚本 `packaging/`
 
 | 平台 | 产物 | 脚本 | 验证 |
 | --- | --- | --- | --- |
-| Linux x86_64 | `Lilyco-Desk-<ver>-linux-x86_64.AppImage` | `packaging/linux.sh` | `packaging/test-linux.sh`（`xvfb-run` 下真实启动 AppImage，`xdotool` 等 `Lilyco Desk` 窗口，日志取端口后 `curl /` 与 `/api/boot`，再 `POST /api/pet/overlay/launch` 验证 `Lilyco Desk Pet` 透明置顶窗口出现） |
-| Windows x86_64 | `Lilyco-Desk-<ver>-windows-x86_64.msi` | `packaging/windows.ps1` + `packaging/windows.wxs`（WiX 5） | 脚本内 `msiexec /i` 安装 → 校验 `dist/index.html` 与 `desk-overlay.exe` → 启动 exe 等主窗口句柄 → 通过 API 拉起并确认 `desk-overlay` 进程存活 → 卸载 |
-| macOS arm64 | `Lilyco-Desk-<ver>-macos-arm64.dmg` | `packaging/macos.sh` | `plutil -lint` + 临时签名 + `hdiutil verify`（App 图标由 `sips`/`iconutil` 从 `packaging/lilyco-desk-256.png` 生成 `.icns`） |
+| Linux x86_64 | `Lilyco-Desk-<ver>-linux-x86_64.AppImage` | `packaging/linux.sh` | 包内含 `install.sh`（`packaging/linux-install.sh`，装到 `~/.local/opt/lilyco-desk`、多尺寸 hicolor 图标、菜单/桌面 `.desktop`、XDG 自启与 `open.sh`）、`start.sh`、`icons/`；`packaging/test-linux.sh`（`xvfb-run` 下真实启动 AppImage，`xdotool` 等 `Lilyco Desk` 窗口，日志取端口后 `curl /` 与 `/api/boot`，再 `POST /api/pet/overlay/launch` 验证 `Lilyco Desk Pet` 透明置顶窗口出现） |
+| Windows x86_64 | `Lilyco-Desk-<ver>-windows-x86_64.msi` | `packaging/windows.ps1` + `packaging/windows.wxs`（WiX 5） | 脚本校验 exe 版本资源与 `install.ps1` 语法 → `msiexec /i` 安装 → 校验 `dist/index.html`、`desk-overlay.exe`、开始菜单与桌面快捷方式 → 启动 exe 等主窗口句柄 → 通过 API 拉起并确认 `desk-overlay` 进程存活 → 卸载；release workflow 再用本地 `BaseUrl` 实测 `install/install.ps1` 安装/快捷方式/卸载 |
+| macOS arm64 | `Lilyco-Desk-<ver>-macos-arm64.dmg` | `packaging/macos.sh` | 卷内含 `install-macos.sh`；`plutil -lint` + 临时签名 + `hdiutil verify`（App 图标由 `sips`/`iconutil` 从 `packaging/lilyco-desk-1024.png` 生成 `.icns`） |
 | Android arm64 | `pkg/Lilyco-Desk-<ver>-android-arm64.apk` | `android/tools/build-jni.sh` + `android/tools/build-apk.sh` | `apksigner verify` |
 
 - 三端安装包都会把置顶桌宠 sidecar `desk-overlay` 放到主程序同目录：`desk-server` 的 `spawn_first_sidecar` 按 `DESK_OVERLAY_BIN`/`DESK_LLM_BIN` → exe 同目录（安装版）→ `target/{release,debug}` → `PATH` 顺序定位，因此主窗口点击「弹出置顶透明桌宠」在安装版里也能直接用。
@@ -72,7 +75,8 @@
   - `web`：`bun install` → `bun run build`（`tsc --noEmit` + `vite build`）；
   - `android`：`aarch64-linux-android` 目标 `cargo check`（JNI 壳类型检查）；
   - `desktop-linux-smoke`：装 WebKitGTK 运行时 + `xvfb` + `xdotool`，构建前端与桌面壳，跑 `packaging/linux.sh` + `xvfb-run -a bash packaging/test-linux.sh`。
-- `.github/workflows/release.yml`：`v*` tag 或手动触发 → 前端 artifact → 三端桌面矩阵（Windows MSI 安装/启动/卸载；Linux AppImage + GUI smoke；macOS DMG）→ Android arm64 APK → `SHA256SUMS.txt` 汇总发布。
+- 一键安装脚本：顶层 `install/install.sh`（`curl | bash`，Linux x86_64 / macOS arm64，`v*` 指定版本或 `--uninstall`，下载资产 + `SHA256SUMS` 校验后解出 AppImage / 挂载 DMG 并调用包内安装器；`LILYCO_DESK_RELEASE_BASE` 可指向镜像或本地目录）与 `install/install.ps1`（`irm | iex`，`-Version` / `-Uninstall` / `-BaseUrl`，下载 MSI + `SHA256SUMS` 校验，`msiexec /qn` 安装到 `%ProgramFiles%\Lilyco Desk`，确保开始菜单与桌面快捷方式）。CI 校验脚本语法并在假 HOME 下实测 Linux 安装/幂等/卸载。
+- `.github/workflows/release.yml`：`v*` tag 或手动触发 → 前端 artifact → 三端桌面矩阵（Windows MSI 安装/启动/卸载 + `install.ps1` 端到端；Linux AppImage + GUI smoke；macOS DMG）→ Android arm64 APK → 放入 `install.sh`/`install.ps1`/`INSTALL.md` → `SHA256SUMS`（及 `SHA256SUMS.txt`）汇总发布。
 
 ## 6. 本地已验证 / 未验证清单
 

@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   rust:
     name: Rust Workspace Test & Clippy
@@ -16,12 +23,16 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libxtst-dev libxi-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libclang-dev pkg-config clang
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt
+        run: cargo fmt --all --check
       - name: Run cargo test
         run: cargo test --workspace
       - name: Run cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build desktop shell with native WebView
+        run: cargo build --release -p desk-app --features webview
 
   web:
     name: Web Typecheck & Build
@@ -29,8 +40,57 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
       - name: Install & Build Web
         working-directory: web
         run: |
           bun install --frozen-lockfile || bun install
           bun run build
+
+  android:
+    name: Android JNI Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Linux dev headers (desk-server host cfg check)
+        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libxrandr-dev libxtst-dev libxi-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libclang-dev pkg-config clang
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      # JNI 壳只做类型检查：真正的 .so 要 NDK 工具链，本机/发版时才编
+      - name: Typecheck JNI shell
+        working-directory: android
+        run: cargo check
+
+  desktop-linux-smoke:
+    name: Linux AppImage Window Smoke
+    runs-on: ubuntu-latest
+    needs: [rust, web]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-linux-smoke
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install Linux dev headers + WebKitGTK runtime + xvfb + xdotool + rsvg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxrandr-dev libxtst-dev libxi-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libgbm-dev libegl-dev libgl-dev libdrm-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libclang-dev pkg-config clang librsvg2-bin xvfb xdotool
+      - name: Build frontend
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile || bun install
+          bun run build
+      - name: Build lilyco-desk (native WebView)
+        run: cargo build --release -p desk-app --features webview
+      - name: Build and smoke-test AppImage (real window)
+        run: |
+          bash packaging/linux.sh
+          xvfb-run -a bash packaging/test-linux.sh

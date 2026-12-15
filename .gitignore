@@ -8,3 +8,10 @@ target/
 .vite/
 local_ark_cache/
 local_models/
+
+/staging
+/pkg
+/android/target
+/android/build
+/android/app/debug.keystore
+/*.AppImage

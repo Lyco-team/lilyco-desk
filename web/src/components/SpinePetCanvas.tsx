@@ -370,7 +370,7 @@ export const SpinePetCanvas: React.FC<SpinePetCanvasProps> = ({
         height={250}
         className="h-[230px] w-full max-w-full rounded-xl bg-gradient-to-b from-slate-900/70 to-slate-950/90 sm:max-w-[340px]"
       />
-      <span className="mt-1.5 font-mono text-[11px] text-sky-300">{status}</span>
+      <span className="mt-1.5 max-w-full truncate text-center font-mono text-[11px] text-sky-300">{status}</span>
     </div>
   );
 };

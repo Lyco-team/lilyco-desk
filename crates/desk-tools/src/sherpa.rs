@@ -490,11 +490,9 @@ fn expand_glob(pattern: &str) -> Vec<PathBuf> {
         let mut had_glob = false;
         for path in current {
             let comps: Vec<_> = path.components().collect();
-            let star_pos = comps.iter().position(|c| {
-                c.as_os_str()
-                    .to_string_lossy()
-                    .contains('*')
-            });
+            let star_pos = comps
+                .iter()
+                .position(|c| c.as_os_str().to_string_lossy().contains('*'));
             if let Some(idx) = star_pos {
                 had_glob = true;
                 let prefix: PathBuf = comps[..idx].iter().collect();
@@ -608,7 +606,10 @@ fn load_api() -> Result<Arc<SherpaApi>, String> {
                     accept_waveform: load_symbol(&lib, b"SherpaOnnxAcceptWaveformOffline\0")?,
                     decode_stream: load_symbol(&lib, b"SherpaOnnxDecodeOfflineStream\0")?,
                     get_result: load_symbol(&lib, b"SherpaOnnxGetOfflineStreamResult\0")?,
-                    destroy_result: load_symbol(&lib, b"SherpaOnnxDestroyOfflineRecognizerResult\0")?,
+                    destroy_result: load_symbol(
+                        &lib,
+                        b"SherpaOnnxDestroyOfflineRecognizerResult\0",
+                    )?,
                     destroy_stream: load_symbol(&lib, b"SherpaOnnxDestroyOfflineStream\0")?,
                     _lib: lib,
                 })
@@ -813,7 +814,10 @@ pub fn normalize_zh_text(input: &str) -> String {
             continue;
         }
         // Time 2点30分 / 2:30
-        if !raw.contains('.') && raw.len() <= ncfg.short_time_max_len && (tail_has('点') || tail_has(':')) {
+        if !raw.contains('.')
+            && raw.len() <= ncfg.short_time_max_len
+            && (tail_has('点') || tail_has(':'))
+        {
             let hour: u64 = raw.parse().unwrap_or(0);
             out.push_str(&int_to_zh(hour));
             out.push('点');
@@ -1096,7 +1100,10 @@ impl TtsEngine {
         cfg.model.kokoro.length_scale = kcfg.length_scale;
         let ptr = unsafe { (api.create_tts)(&cfg) };
         if ptr.is_null() {
-            return Err(format!("SherpaOnnxCreateOfflineTts(kokoro) 返回 NULL: {}", dir.display()));
+            return Err(format!(
+                "SherpaOnnxCreateOfflineTts(kokoro) 返回 NULL: {}",
+                dir.display()
+            ));
         }
         let sample_rate = unsafe { (api.tts_sample_rate)(ptr) } as u32;
         let num_speakers = unsafe { (api.tts_num_speakers)(ptr) };
@@ -1160,7 +1167,12 @@ impl TtsEngine {
     }
 
     /// Generate with Kokoro (or generic) using `sid` + `speed`.
-    pub fn generate_simple(&self, text: &str, sid: i32, speed: f32) -> Result<(Vec<f32>, u32), String> {
+    pub fn generate_simple(
+        &self,
+        text: &str,
+        sid: i32,
+        speed: f32,
+    ) -> Result<(Vec<f32>, u32), String> {
         let vc = VoiceConfig::runtime();
         let text_c = cstring(text)?;
         let mut gen: GenerationConfig = unsafe { std::mem::zeroed() };
@@ -1168,13 +1180,7 @@ impl TtsEngine {
         gen.speed = speed.clamp(vc.tts.min_speed, vc.tts.max_speed);
         gen.sid = sid;
         let audio = unsafe {
-            (self.api.tts_generate)(
-                self.ptr,
-                text_c.as_ptr(),
-                &gen,
-                None,
-                std::ptr::null_mut(),
-            )
+            (self.api.tts_generate)(self.ptr, text_c.as_ptr(), &gen, None, std::ptr::null_mut())
         };
         if audio.is_null() {
             return Err("TTS 生成失败（返回空音频）".to_string());
@@ -1210,13 +1216,7 @@ impl TtsEngine {
         gen.reference_text = ref_text_c.as_ptr();
         gen.num_steps = input.num_steps.clamp(2, 16);
         let audio = unsafe {
-            (self.api.tts_generate)(
-                self.ptr,
-                text_c.as_ptr(),
-                &gen,
-                None,
-                std::ptr::null_mut(),
-            )
+            (self.api.tts_generate)(self.ptr, text_c.as_ptr(), &gen, None, std::ptr::null_mut())
         };
         if audio.is_null() {
             return Err("ZipVoice 生成失败（返回空音频）".to_string());
@@ -1236,7 +1236,6 @@ impl TtsEngine {
         }
         Ok((samples, sr))
     }
-
 }
 
 /// Input bundle for ZipVoice zero-shot generation (encapsulates 6 logical args).

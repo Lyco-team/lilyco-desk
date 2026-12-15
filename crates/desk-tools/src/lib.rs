@@ -18,7 +18,9 @@ mod tests {
         let store = ClipboardStore::open(":memory:", 20).expect("open memory clipboard");
         assert!(store.push("   ", "linux").is_err());
 
-        let a = store.push("cargo test --workspace", "linux").expect("push a");
+        let a = store
+            .push("cargo test --workspace", "linux")
+            .expect("push a");
         let b = store.push("git status", "windows").expect("push b");
         assert!(store.toggle_pin(b.id).expect("pin b"));
 

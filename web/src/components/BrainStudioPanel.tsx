@@ -82,7 +82,7 @@ const QUICK_PROMPT_KEYS = [
 ] as const;
 
 export const BrainStudioPanel: React.FC = () => {
-  const { t } = useI18n();
+  const { t, tr } = useI18n();
   const [status, setStatus] = useState<BrainStatus | null>(null);
   const [secrets, setSecrets] = useState<SecretsStatus | null>(null);
   const [kuakeCookieInput, setKuakeCookieInput] = useState("");
@@ -240,7 +240,7 @@ export const BrainStudioPanel: React.FC = () => {
             href="/api/ai/manifest"
             target="_blank"
             rel="noreferrer"
-            className="moji-pill-btn inline-flex items-center gap-1.5 px-3 py-1.5 font-mono"
+            className="moji-pill-btn inline-flex min-h-11 items-center gap-1.5 px-3 font-mono"
           >
             {t("brain_ai_manifest")}
           </a>
@@ -388,15 +388,18 @@ export const BrainStudioPanel: React.FC = () => {
                 {t("brain_providers_title", { n: providers.length })}
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {providers.map((prov) => (
-                  <span
-                    key={prov.id}
-                    className="rounded-full border border-[var(--moji-line)] bg-[var(--moji-inset)] px-2.5 py-0.5 font-mono text-[11px]"
-                    title={prov.description}
-                  >
-                    {prov.id} · {prov.tools.length} tools
-                  </span>
-                ))}
+                {providers.map((prov) => {
+                  const pkey = prov.id.replace(/-/g, "_");
+                  return (
+                    <span
+                      key={prov.id}
+                      className="rounded-full border border-[var(--moji-line)] bg-[var(--moji-inset)] px-2.5 py-0.5 font-mono text-[11px]"
+                      title={tr(`provider_${pkey}_desc`, prov.description)}
+                    >
+                      {tr(`provider_${pkey}_name`, prov.name)} · {t("brain_provider_tools", { n: prov.tools.length })}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -763,7 +766,7 @@ export const BrainStudioPanel: React.FC = () => {
                   </span>
                 </div>
                 <p className="mt-1 text-[11px] leading-relaxed text-[var(--moji-muted)]">
-                  {marketTool.description}
+                  {tr(`tool_${marketTool.name}_desc`, marketTool.description)}
                 </p>
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
@@ -870,8 +873,10 @@ export const BrainStudioPanel: React.FC = () => {
               {(status?.tools ?? []).map((toolItem) => (
                 <div key={toolItem.id} className="flex items-center justify-between py-2.5 text-xs">
                   <div>
-                    <div className="font-medium">{toolItem.name}</div>
-                    <div className="text-[11px] text-[var(--moji-muted)]">{toolItem.description}</div>
+                    <div className="font-medium">{tr(`eco_${toolItem.id.replace(/-/g, "_")}_name`, toolItem.name)}</div>
+                    <div className="text-[11px] text-[var(--moji-muted)]">
+                      {tr(`eco_${toolItem.id.replace(/-/g, "_")}_desc`, toolItem.description)}
+                    </div>
                   </div>
                   <span
                     className={`rounded-full px-2.5 py-0.5 font-mono text-[10px] ${

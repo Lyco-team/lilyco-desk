@@ -4,6 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "desk-server"
+path = "src/main.rs"
+
+[lib]
+name = "desk_server"
+path = "src/lib.rs"
+
 [dependencies]
 axum.workspace = true
 desk-core = { path = "../desk-core" }
@@ -17,3 +25,6 @@ utoipa.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 rdev = "0.5"
+
+[dev-dependencies]
+toml.workspace = true

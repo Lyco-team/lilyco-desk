@@ -117,7 +117,9 @@ pub fn load_all_providers() -> Vec<ProviderManifest> {
 }
 
 /// Persist a validated third-party TOML provider manifest into `config/providers/<id>.toml`.
-pub fn register_provider_toml(req: &RegisterProviderRequest) -> Result<ProviderManifest, DeskError> {
+pub fn register_provider_toml(
+    req: &RegisterProviderRequest,
+) -> Result<ProviderManifest, DeskError> {
     let id = req.id.trim();
     let valid_id = !id.is_empty()
         && id.len() <= 40
@@ -220,9 +222,7 @@ fn run_sqlite_ro_query(db_raw: &str, sql: &str) -> Result<String, DeskError> {
                     rusqlite::types::ValueRef::Null => "null".to_string(),
                     rusqlite::types::ValueRef::Integer(i) => i.to_string(),
                     rusqlite::types::ValueRef::Real(f) => format!("{f:.2}"),
-                    rusqlite::types::ValueRef::Text(t) => {
-                        String::from_utf8_lossy(t).to_string()
-                    }
+                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).to_string(),
                     rusqlite::types::ValueRef::Blob(b) => format!("<blob {}B>", b.len()),
                 };
                 pairs.push(format!("{name}={val_str}"));
@@ -257,7 +257,10 @@ fn compact_http_body(raw: &str) -> String {
         }
         // Wikipedia REST summary JSON (`title` + `extract`)
         if let Some(extract) = val.get("extract").and_then(|v| v.as_str()) {
-            let title = val.get("title").and_then(|v| v.as_str()).unwrap_or("维基百科");
+            let title = val
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("维基百科");
             let short_ext: String = extract.chars().take(420).collect();
             return format!("【维基百科 · {title}】{short_ext}");
         }
@@ -376,7 +379,12 @@ async fn run_generic_http(tool: &ProviderToolDef, arg: &str) -> BrainToolStep {
         match client.get(url).send().await {
             Ok(resp) if resp.status().is_success() => {
                 let body = resp.text().await.unwrap_or_default();
-                let lower_head: String = body.trim_start().chars().take(32).collect::<String>().to_ascii_lowercase();
+                let lower_head: String = body
+                    .trim_start()
+                    .chars()
+                    .take(32)
+                    .collect::<String>()
+                    .to_ascii_lowercase();
                 if has_fallback
                     && (lower_head.starts_with("<!doctype html") || lower_head.starts_with("<html"))
                 {
@@ -553,7 +561,9 @@ fn resolve_ocr_target_from_sqlite(
             .cloned()
             .or_else(|| entries.first().cloned())?
     };
-    let page = page_override.unwrap_or(cur_page).clamp(1, total_pages.max(1));
+    let page = page_override
+        .unwrap_or(cur_page)
+        .clamp(1, total_pages.max(1));
     let img = find_image_in_dir(&base_dir.join(&book_id), page)?;
     Some((title, page, total_pages, img))
 }

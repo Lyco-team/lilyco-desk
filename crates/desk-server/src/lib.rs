@@ -26,7 +26,7 @@ use desk_core::{
 use desk_tools::{
     accel::{probe_all_with_hosts, AccelReport, ProbeResult},
     arknights::{
-        curated_catalog, download_operator, safe_asset_path, search_operators,
+        curated_catalog, download_operator, is_valid_char_id, safe_asset_path, search_operators,
         ArknightsOperatorInfo, DownloadOperatorReq, DownloadOperatorResp,
     },
     brain::{
@@ -678,38 +678,88 @@ async fn get_arknights_asset(
     ([(header::CONTENT_TYPE, mime)], bytes).into_response()
 }
 
+/// 定位随主程序分发的 sidecar：`DESK_<NAME>_BIN` → exe 同目录（安装版）→ 源码树 target。
+fn sidecar_candidates(name: &str, env_key: &str) -> Vec<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let mut out = Vec::new();
+    if let Ok(custom) = std::env::var(env_key) {
+        if !custom.trim().is_empty() {
+            out.push(PathBuf::from(custom));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            out.push(parent.join(&exe_name));
+        }
+    }
+    out.push(PathBuf::from("target").join("release").join(&exe_name));
+    out.push(PathBuf::from("target").join("debug").join(&exe_name));
+    out.push(PathBuf::from(&exe_name));
+    out
+}
+
+fn spawn_first_sidecar(
+    name: &str,
+    env_key: &str,
+    configure: impl Fn(&mut std::process::Command),
+) -> bool {
+    for candidate in sidecar_candidates(name, env_key) {
+        let mut cmd = std::process::Command::new(&candidate);
+        configure(&mut cmd);
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+/// 校验 overlay 启动参数：干员 ID 合法、`ui_url` 只能是本机回环 origin。
+fn overlay_target(
+    op: Option<String>,
+    ui_url: Option<String>,
+) -> Result<(String, String), DeskError> {
+    let op = op.unwrap_or_else(|| "char_002_amiya".to_string());
+    if !is_valid_char_id(&op) {
+        return Err(DeskError::InvalidInput {
+            field: "operator_id".into(),
+            reason: "operator_id 含非法字符".into(),
+        });
+    }
+    let base = ui_url.unwrap_or_else(|| "http://127.0.0.1:4896".to_string());
+    let base = base.trim().trim_end_matches('/').to_string();
+    if !is_loopback_origin(&base)
+        || base.contains('?')
+        || base.contains('#')
+        || base.chars().any(char::is_whitespace)
+    {
+        return Err(DeskError::InvalidInput {
+            field: "ui_url".into(),
+            reason: "ui_url 必须是本机回环地址".into(),
+        });
+    }
+    Ok((op, base))
+}
+
 #[utoipa::path(
     post,
     path = "/api/pet/overlay/launch",
     request_body = OverlayLaunchRequest,
-    responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
+    responses((status = 200, body = OkResponse), (status = 400, body = ApiErrorBody), (status = 503, body = ApiErrorBody))
 )]
 async fn post_overlay_launch(Json(req): Json<OverlayLaunchRequest>) -> impl IntoResponse {
-    let op = req
-        .operator_id
-        .unwrap_or_else(|| "char_002_amiya".to_string());
-    let base = req
-        .ui_url
-        .unwrap_or_else(|| "http://127.0.0.1:4896".to_string());
-    let target_url = format!("{}/?mode=overlay&op={}", base.trim_end_matches('/'), op);
-
-    let candidates = [
-        "target/release/desk-overlay",
-        "target/debug/desk-overlay",
-        "desk-overlay",
-    ];
-    for bin in candidates {
-        let is_path = !bin.contains('/') || FsPath::new(bin).is_file();
-        if !is_path {
-            continue;
-        }
-        if std::process::Command::new(bin)
-            .env("DESK_OVERLAY_URL", &target_url)
-            .spawn()
-            .is_ok()
-        {
-            return Json(OkResponse { ok: true }).into_response();
-        }
+    let (op, base) = match overlay_target(req.operator_id, req.ui_url) {
+        Ok(v) => v,
+        Err(e) => return error_response(e).into_response(),
+    };
+    let target_url = format!("{base}/?mode=overlay&op={op}");
+    if spawn_first_sidecar("desk-overlay", "DESK_OVERLAY_BIN", |cmd| {
+        cmd.env("DESK_OVERLAY_URL", &target_url);
+    }) {
+        return Json(OkResponse { ok: true }).into_response();
     }
     error_response(DeskError::SidecarUnavailable {
         tool: "desk-overlay".to_string(),
@@ -933,19 +983,8 @@ async fn post_brain_llm_download() -> impl IntoResponse {
     responses((status = 200, body = OkResponse), (status = 503, body = ApiErrorBody))
 )]
 async fn post_brain_llm_launch() -> impl IntoResponse {
-    let candidates = [
-        "target/release/desk-llm",
-        "target/debug/desk-llm",
-        "desk-llm",
-    ];
-    for bin in candidates {
-        let is_path = !bin.contains('/') || FsPath::new(bin).is_file();
-        if !is_path {
-            continue;
-        }
-        if std::process::Command::new(bin).spawn().is_ok() {
-            return Json(OkResponse { ok: true }).into_response();
-        }
+    if spawn_first_sidecar("desk-llm", "DESK_LLM_BIN", |_| {}) {
+        return Json(OkResponse { ok: true }).into_response();
     }
     error_response(DeskError::SidecarUnavailable {
         tool: "desk-llm".to_string(),
@@ -1769,5 +1808,19 @@ mod tests {
         let json = serde_json::to_string(&doc).unwrap_or_default();
         assert!(json.contains("/api/boot"));
         assert!(json.contains("/api/tts/speak"));
+    }
+
+    #[test]
+    fn overlay_target_accepts_only_loopback_and_valid_ids() {
+        let (op, base) = overlay_target(
+            Some("char_350_surtr".into()),
+            Some("http://127.0.0.1:4895/".into()),
+        )
+        .expect("loopback overlay target");
+        assert_eq!(op, "char_350_surtr");
+        assert_eq!(base, "http://127.0.0.1:4895");
+        assert!(overlay_target(Some("../etc".into()), None).is_err());
+        assert!(overlay_target(None, Some("https://evil.example.com".into())).is_err());
+        assert!(overlay_target(None, Some("http://127.0.0.1:4895/?x=1".into())).is_err());
     }
 }

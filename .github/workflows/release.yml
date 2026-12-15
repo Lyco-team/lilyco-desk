@@ -58,7 +58,9 @@ jobs:
           name: frontend-dist
           path: web/dist
       - name: Build lilyco-desk (native WebView)
-        run: cargo build --release -p desk-app --features webview
+        run: |
+          cargo build --release -p desk-app --features webview
+          cargo build --release -p desk-overlay
       - name: Build and test AppImage
         if: runner.os == 'Linux'
         run: |

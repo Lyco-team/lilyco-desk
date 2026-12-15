@@ -32,7 +32,9 @@ jobs:
       - name: Run cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Build desktop shell with native WebView
-        run: cargo build --release -p desk-app --features webview
+        run: |
+          cargo build --release -p desk-app --features webview
+          cargo build --release -p desk-overlay
 
   web:
     name: Web Typecheck & Build
@@ -89,7 +91,9 @@ jobs:
           bun install --frozen-lockfile || bun install
           bun run build
       - name: Build lilyco-desk (native WebView)
-        run: cargo build --release -p desk-app --features webview
+        run: |
+          cargo build --release -p desk-app --features webview
+          cargo build --release -p desk-overlay
       - name: Build and smoke-test AppImage (real window)
         run: |
           bash packaging/linux.sh

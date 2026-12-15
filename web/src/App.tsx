@@ -600,6 +600,7 @@ export function App() {
         )}
 
         <SpinePetCanvas
+          key={`${activeOperator}:${activeOpInfo?.downloaded ? "live" : "demo"}`}
           arknightsId={activeOperator}
           behavior={behavior}
           eventSignal={eventSignal}

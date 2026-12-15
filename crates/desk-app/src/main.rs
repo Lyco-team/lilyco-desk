@@ -135,6 +135,15 @@ mod desktop {
         }
     }
 
+    const ICON_PNG: &[u8] = include_bytes!("../../../packaging/lilyco-desk-256.png");
+
+    fn window_icon() -> Option<tao::window::Icon> {
+        let img = image::load_from_memory(ICON_PNG).ok()?;
+        let rgba = img.to_rgba8();
+        let (width, height) = rgba.dimensions();
+        tao::window::Icon::from_rgba(rgba.into_raw(), width, height).ok()
+    }
+
     fn open_external(url: &str) {
         #[cfg(target_os = "linux")]
         let mut opener = std::process::Command::new("xdg-open");
@@ -192,6 +201,7 @@ mod desktop {
         let event_loop = EventLoop::new();
         let window = WindowBuilder::new()
             .with_title("Lilyco Desk")
+            .with_window_icon(window_icon())
             .with_inner_size(LogicalSize::new(1200.0, 820.0))
             .with_min_inner_size(LogicalSize::new(360.0, 560.0))
             .build(&event_loop)

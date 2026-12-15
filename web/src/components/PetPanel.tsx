@@ -145,6 +145,7 @@ export const PetPanel: React.FC<{ ctx: PetPanelCtx }> = ({ ctx }) => {
           <section className="grid gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
             <div className="moji-card flex min-w-0 flex-col justify-between p-5">
               <SpinePetCanvas
+                key={`${activeOperator}:${activeOpInfo?.downloaded ? "live" : "demo"}`}
                 arknightsId={activeOperator}
                 behavior={behavior}
                 eventSignal={eventSignal}
